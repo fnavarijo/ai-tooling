@@ -1,4 +1,4 @@
-import type { GithubClient } from "@ai-tooling/github";
+import { createResearchTools, type GithubClient, type GithubReader } from "@ai-tooling/github";
 import {
   type Effort,
   type LlmClient,
@@ -51,6 +51,8 @@ export interface EngagementDeps {
   llm: LlmClient;
   /** Only the Crear handler writes to GitHub; the model never gets this client. */
   github: GithubClient;
+  /** Read-only GitHub access behind the model's research tools, scoped to the target repo. */
+  reader?: GithubReader;
   skill: RunnableSkill;
   log: Logger;
   /** Our bot's `bot_id` (from `auth.test`), used to recognise our own posts in a thread. */
@@ -96,7 +98,7 @@ export interface DraftClick {
  * draft was filed or cancelled is closed: the bot no longer answers in it.
  */
 export function createEngagement(deps: EngagementDeps) {
-  const { slack, llm, github, skill, log, botId, botUserId, repos } = deps;
+  const { slack, llm, github, reader, skill, log, botId, botUserId, repos } = deps;
   const budgetChars = deps.contextBudgetChars ?? config.contextBudgetChars;
   const engaged = new Set<string>();
   const enqueue = createKeyedQueue();
@@ -138,6 +140,8 @@ export function createEngagement(deps: EngagementDeps) {
         typeof last.content === "string" &&
         asksForDraft(last.content));
 
+    // Research tools act on the target repo only; with none yet, the model gets no tools.
+    const researchRepo = repos.channelDefaults[channel];
     const started = performance.now();
     const logTurn = (outcome: string, usage: Usage, toolCalls: string[]) =>
       log.info(
@@ -162,6 +166,7 @@ export function createEngagement(deps: EngagementDeps) {
         effort: skill.effort,
         system: `${skill.systemPrompt}\n${repoContext(repos, channel)}`,
         messages,
+        tools: researchRepo && reader ? createResearchTools(reader, researchRepo) : [],
         finishTool: proposeDraftTool,
         ...(forced ? { repromptToFinish: revising ? repromptToRevise : repromptToDraft } : {}),
       });
@@ -366,7 +371,7 @@ const languageNames: Record<IssueLanguage, string> = { es: "Spanish", en: "Engli
 function repoContext(repos: RepoSettings, channel: string): string {
   const repo = repos.channelDefaults[channel];
   if (!repo) {
-    return `# Target repository\n\nThis conversation has no default repo. Ask which repo the issue is for, or infer it from the conversation, and put it in the draft as owner/name. Write the issue in Spanish unless the user says that repo's issues are in English.`;
+    return `# Target repository\n\nThis conversation has no default repo. Ask which repo the issue is for, or infer it from the conversation, and put it in the draft as owner/name. Write the issue in Spanish unless the user says that repo's issues are in English. You have no research tools in this conversation, since they need a target repo.`;
   }
   const language = languageNames[repos.languages[repo] ?? "es"];
   return `# Target repository\n\nThe issue goes to ${repo}. Write the issue (every field of the draft) in ${language}, whatever language the conversation is in.`;
