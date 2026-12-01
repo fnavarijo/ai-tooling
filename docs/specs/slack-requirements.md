@@ -30,7 +30,7 @@ Status: agreed design, v1. Not yet implemented.
 
 ## Conversation flow
 
-1. **Start.** A user mentions the bot in a channel, DMs it, or runs `/requirements <text>`. The bot replies in a thread (in a DM, the DM conversation is the thread).
+1. **Start.** A user mentions the bot in a channel, DMs it, or runs `/requirements <text>`. The bot always replies in a thread under the starting message, in DMs too. For `/requirements`, which has no message to thread under, the bot posts a parent message and works in its thread.
 2. **Engage.** From then on the bot replies to every message in that thread without needing a new mention.
 3. **Grill.** The bot runs the `grilling` skill through the Slack adapter: it asks rounds of numbered questions, each with a recommended answer, and the user answers. Between rounds it may call read-only tools to settle facts itself.
 4. **Draft.** When no open questions remain, the bot posts a draft preview. A user can force the draft early with a phrase like "genera el ticket"; unresolved points then go under *Preguntas abiertas*.
@@ -40,11 +40,11 @@ Status: agreed design, v1. Not yet implemented.
    - **Cancelar**: the bot acknowledges and stops engaging in the thread.
 6. **File.** On *Crear*, the bot creates the issue and replies in the thread with its link. The draft message is updated to show it was filed, and its buttons are removed.
 
-Messages arriving in the same thread are processed sequentially, in order. A thread with a filed or cancelled draft is closed; a new mention starts a new thread.
+Messages arriving in the same thread are processed sequentially, in order, through an in-process per-thread queue (Bolt does not order handlers). The slash command and button clicks call `ack()` immediately, then do the slow work. The bot ignores messages with a subtype or a `bot_id`, so its own posts and edits never trigger it. A thread is engaged if the bot has posted in it; an in-memory cache of engaged threads avoids a `conversations.replies` call for every reply in busy channels, and is rebuilt lazily after a restart. A thread with a filed or cancelled draft is closed; a new mention starts a new thread.
 
 ## Target repository
 
-- **Allowlist:** the set of repos the GitHub App is installed on. The bot never targets a repo outside that set.
+- **Allowlist:** the set of repos the GitHub App is installed on, discovered at runtime by listing the App's installations and their repos (repo → installation). The bot never targets a repo outside that set.
 - **Channel default:** `config.ts` maps Slack channel IDs to a default repo (e.g. `#proj-foody` → `owner/foody`).
 - **Inference:** if the conversation is clearly about a different allowlisted repo, the bot switches to it.
 - **DMs:** no default; the bot asks for the repo or infers it from the conversation.
@@ -113,8 +113,9 @@ The model proposes the draft; the button handler performs the write. The model h
 
 Stateless in v1. The Slack thread is the source of truth.
 
-- Each turn the bot reads the thread with `conversations.replies` and sends it to Claude.
-- The current draft (repo, title, body, language) lives in the draft message's Slack message metadata; button handlers read it from there.
+- Each turn the bot reads the thread with `conversations.replies` (with `include_all_metadata=true`) and sends it to Claude.
+- The current draft is split across the draft message: small flat fields (status `draft`/`filed`/`cancelled`, repo, language, title, version) in Slack message metadata, and the raw markdown body in the message's top-level `text`. Slack documents no metadata size limit, so the body stays out of it.
+- Button handlers re-fetch the clicked message by `container.channel_id` + `container.message_ts`, since click payloads are not documented to carry metadata. Status changes are written back with `chat.update`.
 - Long threads: when the history exceeds the context budget, drop the oldest messages first, always keeping the opening message and the latest draft.
 
 ## Skills
@@ -137,7 +138,8 @@ v1 uses one skill: `grilling`, adapted from mattpocock's grilling skill.
 ## LLM
 
 - Anthropic Messages API with a thin tool loop in a shared package.
-- Default model: `claude-opus-5-5` for grilling and drafting.
+- Default model: `claude-opus-5-5` for grilling and drafting, with effort set explicitly.
+- The draft is produced by a strict-schema `propose_draft` tool called with `tool_choice: auto`, because this model rejects forced tool choice. If the model should have drafted but did not call the tool, the loop re-prompts once.
 - Model is configurable per skill in `config.ts`.
 
 ## Runtime and hosting
