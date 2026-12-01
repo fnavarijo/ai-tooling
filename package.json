@@ -14,7 +14,8 @@
     "lint:root": "biome check *.json",
     "format": "biome format --write .",
     "typecheck": "turbo run typecheck",
-    "test": "turbo run test"
+    "test": "turbo run test",
+    "skills:sync": "pnpm --filter @ai-tooling/skills skills:sync"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.2.0",

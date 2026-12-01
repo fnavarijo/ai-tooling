@@ -126,6 +126,8 @@ Skills live in `packages/skills/`:
 - `vendor/<name>/`: third-party skills, copied in at a pinned commit.
 - `skills.json`: manifest of vendored skills (source repo, path, commit SHA). `pnpm skills:sync` refreshes `vendor/` from it.
 
+`skills.json` entries look like `{ "name": "grilling", "repo": "owner/repo", "path": "skills/grilling", "commit": "<40-char SHA>" }`. `name` is the folder under `vendor/`; `commit` must be a full SHA. `pnpm skills:sync` adds, re-fetches (when repo, path or commit change) and deletes folders so `vendor/` matches the manifest; each vendored folder carries a `.source.json` recording its pin, so an unchanged manifest is a no-op. `loadSkill(name)` looks in `own/` and `vendor/`; a name present in both is an error.
+
 At runtime a skill is loaded from the repo (never from `~/.claude`) as `SKILL.md` plus its referenced files, then wrapped by a **Slack adapter** prompt that:
 
 - Replaces Claude Code affordances (sub-agents, filesystem, shell) with the tools listed above.

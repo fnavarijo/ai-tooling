@@ -13,6 +13,7 @@
     "build": "tsc -p tsconfig.build.json",
     "lint": "biome check .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "skills:sync": "tsc -p tsconfig.build.json && node dist/sync-cli.js"
   }
 }
