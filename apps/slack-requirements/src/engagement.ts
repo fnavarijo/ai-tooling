@@ -81,7 +81,19 @@ export interface MessageEvent {
   text: string;
   subtype?: string;
   botId?: string;
+  /** Slack's `channel_type`: `im` for a DM with the bot. */
+  channelType?: string;
 }
+
+/** `/requirements <text>`: who ran it, where, and the request. */
+export interface CommandEvent {
+  channel: string;
+  user: string;
+  text: string;
+}
+
+/** Slack `event_type` of the parent message the bot posts for `/requirements`; carries the request. */
+export const OPENING_EVENT_TYPE = "requirements_opening";
 
 /** A click on a draft's button: where the draft message is and who clicked. */
 export interface DraftClick {
@@ -125,7 +137,8 @@ export function createEngagement(deps: EngagementDeps) {
   ): Promise<void> {
     const threadId = key(channel, threadTs);
     if (isClosed(thread)) return;
-    const messages = toConversation(withTrigger(withDraftsSpelledOut(thread, botId), trigger), {
+    const readable = withOpeningsAsUser(withDraftsSpelledOut(thread, botId), botId);
+    const messages = toConversation(withTrigger(readable, trigger), {
       botId,
       botUserId,
       skipBotTexts: [strings.genericError],
@@ -185,6 +198,15 @@ export function createEngagement(deps: EngagementDeps) {
     if (result.outcome === "finish") {
       const draft = parseDraftInput(result.input);
       const { repo, rejected } = await chooseRepo(channel, draft.repo);
+      if (!repo) {
+        // No usable repo (a DM, or a default the App cannot access): ask before showing a draft.
+        const text = rejected
+          ? strings.askRepoAfterRefusal(rejected, await allowlist.list())
+          : strings.askRepo;
+        await slack.postInThread({ channel, threadTs, text });
+        engaged.add(threadId);
+        return;
+      }
       const message = draftMessage({
         draft,
         repo,
@@ -289,21 +311,63 @@ export function createEngagement(deps: EngagementDeps) {
     });
   }
 
+  /** Answers a message addressed to the bot, in a thread under it if it is top-level. */
+  function onMention(event: MentionEvent): Promise<void> {
+    const threadTs = event.threadTs ?? event.ts;
+    return inThread(event.channel, threadTs, async () => {
+      const thread = await slack.readThread(event.channel, threadTs);
+      await takeTurn(event.channel, threadTs, event, thread);
+    });
+  }
+
   return {
-    onMention(event: MentionEvent): Promise<void> {
-      const threadTs = event.threadTs ?? event.ts;
-      return inThread(event.channel, threadTs, async () => {
-        const thread = await slack.readThread(event.channel, threadTs);
-        await takeTurn(event.channel, threadTs, event, thread);
+    onMention,
+
+    /**
+     * `/requirements <text>`: a command has no message to thread under, so the bot posts a
+     * parent carrying the request (text and requester in metadata) and grills in its thread.
+     * If it cannot post there (e.g. not in the channel), it tells the user privately.
+     */
+    async onCommand(
+      command: CommandEvent,
+      replyPrivately: (text: string) => Promise<void>,
+    ): Promise<void> {
+      let parentTs: string;
+      try {
+        ({ ts: parentTs } = await slack.postMessage({
+          channel: command.channel,
+          text: strings.commandParent(command.user, command.text),
+          metadata: {
+            event_type: OPENING_EVENT_TYPE,
+            event_payload: { user: command.user, text: command.text },
+          },
+        }));
+      } catch (error) {
+        log.error({ err: error, channel: command.channel }, "failed to post /requirements parent");
+        await replyPrivately(strings.commandCannotPost);
+        return;
+      }
+      engaged.add(key(command.channel, parentTs));
+      const opening = {
+        channel: command.channel,
+        ts: parentTs,
+        user: command.user,
+        text: command.text,
+      };
+      return inThread(command.channel, parentTs, async () => {
+        const thread = await slack.readThread(command.channel, parentTs);
+        await takeTurn(command.channel, parentTs, opening, thread);
       });
     },
 
     onMessage(event: MessageEvent): Promise<void> {
       const { channel, threadTs } = event;
       if (event.subtype !== undefined || event.botId !== undefined) return Promise.resolve();
-      if (threadTs === undefined) return Promise.resolve();
-      // app_mention fires for these too; let onMention answer them exactly once.
-      if (event.text.includes(`<@${botUserId}>`)) return Promise.resolve();
+      const isDm = event.channelType === "im";
+      // A top-level DM starts a session, threaded under it like a mention.
+      if (threadTs === undefined) return isDm ? onMention(event) : Promise.resolve();
+      // app_mention fires for these too (never in DMs); let onMention answer them exactly once.
+      if (!isDm && event.text.includes(`<@${botUserId}>`)) return Promise.resolve();
       return inThread(channel, threadTs, async () => {
         const thread = await slack.readThread(channel, threadTs);
         const isEngaged =
@@ -462,7 +526,7 @@ function repoContext(
   const fallback = configured && allowed.find((r) => r.toLowerCase() === configured.toLowerCase());
   const choice = fallback
     ? `This channel's default repo is ${fallback}. Keep it unless the conversation is clearly about another repo from the list; then put that repo in the draft instead.`
-    : "This conversation has no default repo. Infer it from the conversation, or ask which repo from the list the issue is for, and put it in the draft as owner/name.";
+    : "This conversation has no default repo. Before proposing the draft, settle which repo from the list the issue is for: infer it from the conversation if it is clear, otherwise ask. Put it in the draft as owner/name.";
   return `${heading}Issues can only be filed in these repos, each written in the language shown:\n${list}\n\n${choice} Never propose a repo outside the list. Write the issue (every field of the draft) in the target repo's language, whatever language the conversation is in.\n\n${research}`;
 }
 
@@ -471,6 +535,16 @@ function withDraftsSpelledOut(thread: ThreadMessage[], botId: string): ThreadMes
   return thread.map((m) => {
     const state = m.botId === botId ? readDraftState(m.metadata) : undefined;
     return state ? { ...m, text: draftForModel(state, unescapeSlack(m.text)) } : m;
+  });
+}
+
+/** Our `/requirements` parents, rewritten as the request from the person who ran the command. */
+function withOpeningsAsUser(thread: ThreadMessage[], botId: string): ThreadMessage[] {
+  return thread.map((m) => {
+    if (m.botId !== botId || m.metadata?.eventType !== OPENING_EVENT_TYPE) return m;
+    const { user, text } = m.metadata.payload;
+    if (typeof user !== "string" || typeof text !== "string") return m;
+    return { ts: m.ts, user, text };
   });
 }
 

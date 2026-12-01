@@ -41,6 +41,17 @@ export function createSlackWebAdapter(client: webApi.WebClient): SlackPort {
       return found ? toThreadMessage(found) : undefined;
     },
 
+    async postMessage({ channel, text, blocks, metadata }) {
+      const result = await client.chat.postMessage({
+        channel,
+        text,
+        ...(blocks ? { blocks } : {}),
+        ...(metadata ? { metadata } : {}),
+      });
+      if (!result.ts) throw new Error("chat.postMessage returned no ts");
+      return { ts: result.ts };
+    },
+
     async postInThread({ channel, threadTs, text, blocks, metadata }) {
       const result = await client.chat.postMessage({
         channel,
