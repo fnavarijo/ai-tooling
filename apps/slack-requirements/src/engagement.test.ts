@@ -268,6 +268,15 @@ describe("engagement", () => {
     expect(log.errors).toHaveLength(1);
     expect(log.errors[0]?.details).toMatchObject({ threadId: "C1:100.1" });
     expect(String(log.errors[0]?.details.err)).toContain("overloaded");
+    expect(log.infos[0]?.details).toMatchObject({
+      threadId: "C1:100.1",
+      skill: "grilling",
+      model: "claude-opus-5-5",
+      outcome: "error",
+      inputTokens: 0,
+      outputTokens: 0,
+      toolCalls: [],
+    });
   });
 
   it("shows the error instead of an empty or unusable reply", async () => {

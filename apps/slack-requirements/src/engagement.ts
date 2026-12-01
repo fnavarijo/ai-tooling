@@ -1,4 +1,10 @@
-import { type Effort, type LlmClient, runToolLoop } from "@ai-tooling/llm";
+import {
+  type Effort,
+  type LlmClient,
+  runToolLoop,
+  type ToolLoopResult,
+  type Usage,
+} from "@ai-tooling/llm";
 import { toConversation } from "./conversation.js";
 import { createKeyedQueue } from "./keyed-queue.js";
 import type { SlackPort, ThreadMessage } from "./slack-port.js";
@@ -78,26 +84,36 @@ export function createEngagement(deps: EngagementDeps) {
     if (messages.at(-1)?.role !== "user") return;
 
     const started = performance.now();
-    const result = await runToolLoop({
-      client: llm,
-      model: skill.model,
-      effort: skill.effort,
-      system: skill.systemPrompt,
-      messages,
-    });
-    log.info(
-      {
-        threadId,
-        skill: skill.name,
+    const logTurn = (outcome: string, usage: Usage, toolCalls: string[]) =>
+      log.info(
+        {
+          threadId,
+          skill: skill.name,
+          model: skill.model,
+          outcome,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          latencyMs: Math.round(performance.now() - started),
+          toolCalls,
+        },
+        "turn",
+      );
+
+    let result: ToolLoopResult;
+    try {
+      result = await runToolLoop({
+        client: llm,
         model: skill.model,
-        outcome: result.outcome,
-        inputTokens: result.usage.inputTokens,
-        outputTokens: result.usage.outputTokens,
-        latencyMs: Math.round(performance.now() - started),
-        toolCalls: result.toolCalls,
-      },
-      "turn",
-    );
+        effort: skill.effort,
+        system: skill.systemPrompt,
+        messages,
+      });
+    } catch (error) {
+      // Usage of a failed loop is unknown here; the error itself is logged by inThread.
+      logTurn("error", { inputTokens: 0, outputTokens: 0 }, []);
+      throw error;
+    }
+    logTurn(result.outcome, result.usage, result.toolCalls);
 
     if (result.outcome !== "reply") throw new Error(`model turn ended with ${result.outcome}`);
     if (result.text === "") throw new Error("model returned an empty reply");

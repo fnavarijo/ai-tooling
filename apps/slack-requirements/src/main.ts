@@ -10,6 +10,11 @@ if (!config.ok) {
   process.exit(1);
 }
 
-const app = await createBoltApp(config.env, logger);
-await app.start();
-logger.info("connected over Socket Mode");
+try {
+  const app = await createBoltApp(config.env, logger);
+  await app.start();
+  logger.info("connected over Socket Mode");
+} catch (error) {
+  logger.fatal({ err: error }, "failed to start");
+  process.exit(1);
+}

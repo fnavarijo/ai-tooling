@@ -33,6 +33,13 @@ export function wrapForSlack(skill: Skill, options: SlackAdapterOptions = {}): s
 - Write Slack mrkdwn, not Markdown: *bold* with single asterisks, _italic_ with underscores, \`code\` and \`\`\`code blocks\`\`\`, bullets with "•" or "-". No # headings, no tables, no **double asterisks**.
 - Keep each reply short enough to read without scrolling: one round of at most five numbered questions, each with its recommended answer. If more are open, ask them in the next round.
 - Do not greet or recap at length; go straight to the questions.
+- A round looks like this in Slack (this replaces any format example in the skill):
+
+*1. ¿Quién lo usa?* ¿Solo el equipo de soporte, o también los clientes?
+→ _Recomendado:_ solo soporte, porque los clientes ya tienen la app.
+
+*2. ¿Formato?* ¿CSV, Excel o ambos?
+→ _Recomendado:_ CSV, porque lo leen todas las herramientas.
 
 # Language
 
