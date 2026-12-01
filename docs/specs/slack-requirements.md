@@ -116,7 +116,7 @@ Stateless in v1. The Slack thread is the source of truth.
 - Each turn the bot reads the thread with `conversations.replies` (with `include_all_metadata=true`) and sends it to Claude.
 - The current draft is split across the draft message: small flat fields (status `draft`/`filed`/`cancelled`, repo, language, title, version) in Slack message metadata, and the raw markdown body in the message's top-level `text`. Slack documents no metadata size limit, so the body stays out of it.
 - Button handlers re-fetch the clicked message by `container.channel_id` + `container.message_ts`, since click payloads are not documented to carry metadata. Status changes are written back with `chat.update`.
-- Long threads: when the history exceeds the context budget, drop the oldest messages first, always keeping the opening message and the latest draft.
+- Long threads: when the history exceeds the context budget, drop the oldest messages first, always keeping the opening message and the latest draft. The budget is a character count (`contextBudgetChars` in `config.ts`), so it is measured without calling the API. The newest message, which the turn answers, is also always kept.
 
 ## Skills
 

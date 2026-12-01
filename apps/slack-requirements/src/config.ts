@@ -11,6 +11,12 @@ export const config = {
   } satisfies Record<string, { model: string; effort: Effort }>,
   /** Slack channel ID → default target repo (`owner/name`), e.g. `C0123456789: "acme/foody"`. */
   channelRepos: {} satisfies Record<string, string> as Record<string, string>,
+  /**
+   * Context budget for a thread's history, in characters (roughly 4 per token), so it is
+   * measured without calling the API. Over it, the oldest messages are dropped first, keeping
+   * the opening message and the latest draft (see spec, "State").
+   */
+  contextBudgetChars: 400_000,
   /** Target repo → issue language. Repos not listed get Spanish issues. */
   repoLanguages: {} satisfies Record<string, IssueLanguage> as Record<string, IssueLanguage>,
 } as const;

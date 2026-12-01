@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createEngagement, type Logger } from "./engagement.js";
+import { createEngagement, type EngagementDeps, type Logger } from "./engagement.js";
 import { FakeLlm } from "./fake-llm.js";
 import { FakeSlack } from "./fake-slack.js";
 import { strings } from "./strings.js";
@@ -18,7 +18,7 @@ class RecordingLogger implements Logger {
   }
 }
 
-function setup() {
+function setup(overrides: Partial<EngagementDeps> = {}) {
   const slack = new FakeSlack(BOT_ID);
   const llm = new FakeLlm();
   const log = new RecordingLogger();
@@ -35,6 +35,7 @@ function setup() {
       effort: "high",
     },
     repos: { channelDefaults: {}, languages: {} },
+    ...overrides,
   });
   return { slack, llm, log, engagement };
 }
@@ -110,6 +111,32 @@ describe("engagement", () => {
     await engagement.onMention({ channel: "C1", ts: "100.1", text: `<@${BOT_USER_ID}> hola` });
 
     expect(llm.requests[0]?.messages).toEqual([{ role: "user", content: "hola" }]);
+  });
+
+  it("trims a thread over the context budget, keeping the opening and the newest messages", async () => {
+    const { slack, llm, engagement } = setup({ contextBudgetChars: 300 });
+    slack.seed("C1", "100.1", {
+      ts: "100.1",
+      user: "U_ANA",
+      text: `<@${BOT_USER_ID}> exportar pedidos`,
+    });
+    for (let i = 1; i <= 10; i++) {
+      slack.seed("C1", "100.1", {
+        ts: `101.${i}`,
+        botId: BOT_ID,
+        text: `pregunta ${i} `.padEnd(60, "?"),
+      });
+      slack.seed("C1", "100.1", { ts: `102.${i}`, user: "U_ANA", text: `respuesta ${i}` });
+    }
+
+    await engagement.onMessage(userSays(slack, "C1", "100.1", "103.1", "última"));
+
+    const messages = llm.requests[0]?.messages ?? [];
+    const sent = messages.map((m) => m.content).join("\n\n");
+    expect(messages[0]).toEqual({ role: "user", content: "<@U_ANA>: exportar pedidos" });
+    expect(messages.at(-1)).toEqual({ role: "user", content: expect.stringMatching(/última$/) });
+    expect(sent.length).toBeLessThanOrEqual(300);
+    expect(sent).not.toContain("pregunta 1 ");
   });
 
   it("leaves the bot's own error notices out of the conversation", async () => {
