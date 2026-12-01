@@ -17,3 +17,17 @@ Monorepo of apps that automate workflows with Claude. TypeScript, pnpm workspace
 ## Apps
 
 - `slack-requirements`: Slack bot that grills users about a requirement and files one GitHub issue. Spec: `docs/specs/slack-requirements.md`.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `fnavarijo/ai-tooling`, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `GLOSSARY.md` and `docs/adr/`, created when first needed. See `docs/agents/domain.md`.
