@@ -48,14 +48,14 @@ Each repo in `channelRepos` must also be in the GitHub App installation (step 2.
    - **Watch Paths** (optional, to skip redeploys for unrelated changes): `apps/slack-requirements/**`, `packages/**`, `pnpm-lock.yaml`.
 3. Service **Variables**:
 
-   | Variable | Value |
-   |---|---|
+   | Variable                  | Value                                |
+   | ------------------------- | ------------------------------------ |
    | `RAILWAY_DOCKERFILE_PATH` | `apps/slack-requirements/Dockerfile` |
-   | `SLACK_BOT_TOKEN` | `xoxb-…` from step 1.3 |
-   | `SLACK_APP_TOKEN` | `xapp-…` from step 1.2 |
-   | `ANTHROPIC_API_KEY` | from step 3 |
-   | `GITHUB_APP_ID` | numeric App ID from step 2.5 |
-   | `GITHUB_APP_PRIVATE_KEY` | the `.pem` contents, see below |
+   | `SLACK_BOT_TOKEN`         | `xoxb-…` from step 1.3               |
+   | `SLACK_APP_TOKEN`         | `xapp-…` from step 1.2               |
+   | `ANTHROPIC_API_KEY`       | from step 3                          |
+   | `GITHUB_APP_ID`           | numeric App ID from step 2.5         |
+   | `GITHUB_APP_PRIVATE_KEY`  | the `.pem` contents, see below       |
 
    **Private key.** The app accepts the PEM with real newlines or on one line with literal `\n`. The one-line form survives every editor, so prefer it:
 
