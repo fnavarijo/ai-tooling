@@ -1,7 +1,7 @@
 // A verb that asks for something to be produced, then within a few words the thing: the ticket.
 // Spanish and English, with or without a pronoun ("hazme", "générame") or an article in between.
 const forcePhrase =
-  /\b(?:genera|generá|génera|crea|creá|haz|hace|hacé|escribe|escribí|redacta|redactá|arma|armá|generate|create|write|make|draft)\S*(?:\s+\S+){0,3}?\s+(?:el\s+|la\s+|un\s+|una\s+|the\s+|a\s+)?(?:ticket|issue|borrador|draft)\b/i;
+  /\b(?:genera|generá|génera|crea|creá|haz|hacé|escribe|escribí|redacta|redactá|arma|armá|generate|create|write|draft)\S*(?:\s+\S+){0,3}?\s+(?:el\s+|la\s+|un\s+|una\s+|the\s+|a\s+)?(?:ticket|issue|borrador|draft)\b/i;
 
 /** True when the user asks for the draft now, e.g. "genera el ticket". */
 export function asksForDraft(text: string): boolean {

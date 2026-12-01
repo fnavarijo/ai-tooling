@@ -119,7 +119,11 @@ export function createEngagement(deps: EngagementDeps) {
     // Sending a conversation that ends with the assistant would also be a prefill, which the model rejects.
     const last = messages.at(-1);
     if (last?.role !== "user") return;
-    const forced = typeof last.content === "string" && asksForDraft(last.content);
+    // Only once the bot has asked a round: an opening request may just talk about tickets.
+    const forced =
+      messages.some((m) => m.role === "assistant") &&
+      typeof last.content === "string" &&
+      asksForDraft(last.content);
 
     const started = performance.now();
     const logTurn = (outcome: string, usage: Usage, toolCalls: string[]) =>

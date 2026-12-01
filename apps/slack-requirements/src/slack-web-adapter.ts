@@ -28,13 +28,13 @@ export function createSlackWebAdapter(client: webApi.WebClient): SlackPort {
 
     async readMessage(channel, ts) {
       // With a reply's ts Slack returns its thread from the parent; the window narrows it.
+      // No limit: the parent may still come first, so pick the message by ts.
       const page = await client.conversations.replies({
         channel,
         ts,
         oldest: ts,
         latest: ts,
         inclusive: true,
-        limit: 1,
         include_all_metadata: true,
       });
       const found = page.messages?.find((m) => m.ts === ts);

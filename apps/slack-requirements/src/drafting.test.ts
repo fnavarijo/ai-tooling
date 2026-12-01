@@ -154,6 +154,31 @@ describe("drafting", () => {
       expect(slack.posted.map((p) => p.text)).not.toContain("Antes, *3. ¿Formato?*");
     });
 
+    it("does not treat an opening request about tickets as asking for the draft", async () => {
+      const { slack, llm, engagement } = setup();
+
+      await engagement.onMention(
+        userSays(
+          slack,
+          "C1",
+          "100.1",
+          "100.1",
+          `<@${BOT_USER_ID}> cuando un cliente crea un ticket de soporte, avisar al equipo`,
+        ),
+      );
+
+      expect(llm.requests).toHaveLength(1);
+      expect(slack.posted.at(-1)?.text).toBe("respuesta 1");
+    });
+
+    it("does not insist on “hace falta un ticket”", async () => {
+      const { slack, llm, engagement } = await grillingThread();
+
+      await engagement.onMessage(userSays(slack, "C1", "100.1", "100.3", "hace falta un ticket"));
+
+      expect(llm.requests).toHaveLength(2);
+    });
+
     it.each([
       "genera el ticket",
       "Genera el ticket ya",
