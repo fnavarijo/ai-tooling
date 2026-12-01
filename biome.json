@@ -7,7 +7,7 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["**", "!**/own/**/*.md", "!**/vendor/**"]
+    "includes": ["**", "!**/own/**/*.md", "!**/vendor"]
   },
   "formatter": {
     "enabled": true,

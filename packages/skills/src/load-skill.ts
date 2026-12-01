@@ -18,25 +18,43 @@ export interface Skill {
 }
 
 export interface LoadSkillOptions {
-  /** Folder holding one sub-folder per skill. Defaults to this package's `own/`. */
+  /** Single folder holding one sub-folder per skill. Shorthand for `roots: [root]`. */
   root?: string;
+  /**
+   * Folders searched for the skill. Defaults to this package's `own/` and `vendor/`.
+   * Missing folders are skipped; a name found in more than one is an error.
+   */
+  roots?: string[];
 }
 
-/** This package's own skills. Resolves the same from `src/` (tsx, tests) and `dist/` (built). */
-const ownSkillsRoot = fileURLToPath(new URL("../own/", import.meta.url));
+/** This package's skills. Resolve the same from `src/` (tsx, tests) and `dist/` (built). */
+export const ownSkillsRoot = fileURLToPath(new URL("../own/", import.meta.url));
+export const vendorSkillsRoot = fileURLToPath(new URL("../vendor/", import.meta.url));
 
 /**
  * Loads a skill from the repo: `SKILL.md` plus every local file it links to.
  * Never reads from `~/.claude`; links that leave the skill's folder are rejected.
  */
 export async function loadSkill(name: string, options: LoadSkillOptions = {}): Promise<Skill> {
-  const dir = resolve(options.root ?? ownSkillsRoot, name);
-  let raw: string;
-  try {
-    raw = await readFile(join(dir, "SKILL.md"), "utf8");
-  } catch (error) {
-    throw new Error(`Skill "${name}" not found at ${dir}`, { cause: error });
+  const roots =
+    options.roots ?? (options.root ? [options.root] : [ownSkillsRoot, vendorSkillsRoot]);
+  const found: { dir: string; raw: string }[] = [];
+  for (const root of roots) {
+    const dir = resolve(root, name);
+    try {
+      found.push({ dir, raw: await readFile(join(dir, "SKILL.md"), "utf8") });
+    } catch {
+      // Not in this root (or the root does not exist yet); try the next one.
+    }
   }
+  const [hit, ...others] = found;
+  if (!hit) throw new Error(`Skill "${name}" not found in ${roots.join(", ")}`);
+  if (others.length > 0) {
+    throw new Error(
+      `Skill "${name}" exists in more than one place: ${found.map((f) => f.dir).join(", ")}`,
+    );
+  }
+  const { dir, raw } = hit;
 
   const { meta, body } = splitFrontmatter(raw);
   const files: SkillFile[] = [];

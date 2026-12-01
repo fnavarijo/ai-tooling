@@ -57,6 +57,32 @@ describe("loadSkill", () => {
     await expect(loadSkill("missing", { root })).rejects.toThrow(/missing/);
   });
 
+  it("searches several roots in order, so own/ and vendor/ skills load the same way", async () => {
+    const own = await makeRoot({ "mine/SKILL.md": "---\nname: mine\ndescription: d\n---\nOwn." });
+    const vendor = await makeRoot({
+      "theirs/SKILL.md": "---\nname: theirs\ndescription: d\n---\nVendored.",
+    });
+    const roots = [own, vendor];
+
+    expect((await loadSkill("mine", { roots })).body).toBe("Own.");
+    expect((await loadSkill("theirs", { roots })).body).toBe("Vendored.");
+  });
+
+  it("ignores a root that does not exist", async () => {
+    const own = await makeRoot({ "mine/SKILL.md": "---\nname: mine\ndescription: d\n---\nOwn." });
+
+    const skill = await loadSkill("mine", { roots: [own, join(own, "no-vendor-yet")] });
+
+    expect(skill.body).toBe("Own.");
+  });
+
+  it("refuses a name found in more than one root", async () => {
+    const md = "---\nname: dup\ndescription: d\n---\nBody.";
+    const roots = [await makeRoot({ "dup/SKILL.md": md }), await makeRoot({ "dup/SKILL.md": md })];
+
+    await expect(loadSkill("dup", { roots })).rejects.toThrow(/more than one/);
+  });
+
   it("loads our own grilling skill from the repo by default", async () => {
     const skill = await loadSkill("grilling");
 
