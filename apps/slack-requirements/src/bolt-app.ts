@@ -8,6 +8,7 @@ import { DRAFT_ACTIONS, proposeDraftTool } from "./draft.js";
 import { createEngagement } from "./engagement.js";
 import type { Env } from "./env.js";
 import { createSlackWebAdapter } from "./slack-web-adapter.js";
+import { strings } from "./strings.js";
 
 /** Builds the Bolt app in Socket Mode and wires Slack events to the engagement logic. */
 export async function createBoltApp(env: Env, logger: Logger): Promise<App> {
@@ -70,6 +71,22 @@ export async function createBoltApp(env: Env, logger: Logger): Promise<App> {
     });
   });
 
+  // Commands must be acked within 3 seconds too; an empty request just gets the usage, privately.
+  app.command("/requirements", async ({ ack, command, respond }) => {
+    const text = command.text.trim();
+    if (text === "") {
+      await ack(strings.commandUsage);
+      return;
+    }
+    await ack();
+    await engagement.onCommand(
+      { channel: command.channel_id, user: command.user_id, text },
+      async (reply) => {
+        await respond({ response_type: "ephemeral", text: reply });
+      },
+    );
+  });
+
   // Events are acked by Bolt before listeners run, so slow work here is fine.
   app.event("app_mention", async ({ event }) => {
     await engagement.onMention({
@@ -91,6 +108,7 @@ export async function createBoltApp(env: Env, logger: Logger): Promise<App> {
       text?: string;
       subtype?: string;
       bot_id?: string;
+      channel_type?: string;
     };
     await engagement.onMessage({
       channel: m.channel,
@@ -100,6 +118,7 @@ export async function createBoltApp(env: Env, logger: Logger): Promise<App> {
       ...(m.user ? { user: m.user } : {}),
       ...(m.subtype ? { subtype: m.subtype } : {}),
       ...(m.bot_id ? { botId: m.bot_id } : {}),
+      ...(m.channel_type ? { channelType: m.channel_type } : {}),
     });
   });
 

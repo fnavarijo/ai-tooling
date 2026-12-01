@@ -63,6 +63,26 @@ export class FakeSlack implements SlackPort {
   /** When set, the next post throws this error instead of posting. */
   failNextPost: Error | undefined;
 
+  /** Top-level messages the bot posted, with the ts they got. */
+  readonly topLevel: Array<OutgoingMessage & { ts: string }> = [];
+
+  async postMessage(msg: OutgoingMessage): Promise<{ ts: string }> {
+    if (this.failNextPost) {
+      const error = this.failNextPost;
+      this.failNextPost = undefined;
+      throw error;
+    }
+    const ts = `9000.${String(this.nextTs++).padStart(6, "0")}`;
+    this.topLevel.push({ ...msg, ts });
+    this.thread(msg.channel, ts).push({
+      ts,
+      botId: this.botId,
+      text: msg.text,
+      ...(msg.metadata ? { metadata: readBack(msg.metadata) } : {}),
+    });
+    return { ts };
+  }
+
   async postInThread(msg: PostedMessage): Promise<{ ts: string }> {
     const gate = this.gates.shift();
     if (gate) await gate;

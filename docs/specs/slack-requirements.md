@@ -2,7 +2,7 @@
 
 A Slack bot that grills a user about a requirement, in a thread, until the requirement is unambiguous, then files it as a single GitHub issue an implementer (human or AI coding agent) can act on without reading the conversation.
 
-Status: agreed design, v1. In progress: thread engagement, grilling replies, the draft preview, *Revisar*, *Cancelar* and *Crear* (filing) are implemented. Until the GitHub App allowlist exists, the target repo is the channel default from `config.ts`, or in DMs the repo the model put in the draft, unchecked; filing looks up the App's installation for that repo and fails if there is none. *Crear* on a draft without a repo files nothing and asks for one.
+Status: agreed design, v1. In progress: thread engagement (from mentions, DMs and `/requirements`), grilling replies, the draft preview, *Revisar*, *Cancelar* and *Crear* (filing) are implemented. Until the GitHub App allowlist exists, the target repo is the channel default from `config.ts`, or in DMs the repo the model put in the draft, unchecked; filing looks up the App's installation for that repo and fails if there is none. *Crear* on a draft without a repo files nothing and asks for one.
 
 ## Goals
 
@@ -40,14 +40,14 @@ Status: agreed design, v1. In progress: thread engagement, grilling replies, the
    - **Cancelar**: the bot acknowledges and stops engaging in the thread.
 6. **File.** On *Crear*, the bot creates the issue and replies in the thread with its link. The draft message is updated to show it was filed, and its buttons are removed.
 
-Messages arriving in the same thread are processed sequentially, in order, through an in-process per-thread queue (Bolt does not order handlers). The slash command and button clicks call `ack()` immediately, then do the slow work. The bot ignores messages with a subtype or a `bot_id`, so its own posts and edits never trigger it. A thread is engaged if the bot has posted in it; every turn reads the thread once, and that same read decides whether the thread is engaged; an in-memory cache of engaged threads skips the check (not the read) and is rebuilt lazily after a restart. When two messages arrive before the bot answers, the first reply answers both and the second turn posts nothing, since the bot already has the last word. A thread with a filed or cancelled draft is closed; a new mention starts a new thread.
+Messages arriving in the same thread are processed sequentially, in order, through an in-process per-thread queue (Bolt does not order handlers). The slash command and button clicks call `ack()` immediately, then do the slow work. `/requirements` with no text only gets a private usage hint; if the bot cannot post where the command ran (e.g. not in the channel), it tells the user privately. The bot ignores messages with a subtype or a `bot_id`, so its own posts and edits never trigger it. A thread is engaged if the bot has posted in it; every turn reads the thread once, and that same read decides whether the thread is engaged; an in-memory cache of engaged threads skips the check (not the read) and is rebuilt lazily after a restart. When two messages arrive before the bot answers, the first reply answers both and the second turn posts nothing, since the bot already has the last word. A thread with a filed or cancelled draft is closed; a new mention starts a new thread.
 
 ## Target repository
 
 - **Allowlist:** the set of repos the GitHub App is installed on, discovered at runtime by listing the App's installations and their repos (repo → installation). The bot never targets a repo outside that set.
 - **Channel default:** `config.ts` maps Slack channel IDs to a default repo (e.g. `#proj-foody` → `owner/foody`).
 - **Inference:** if the conversation is clearly about a different allowlisted repo, the bot switches to it.
-- **DMs:** no default; the bot asks for the repo or infers it from the conversation.
+- **DMs:** no default; the bot asks for the repo or infers it from the conversation. If the model proposes a draft without a repo there, the bot asks for the repo instead of posting the draft.
 - **Visibility:** the chosen repo is always shown in the draft and can be changed via *Revisar* before filing.
 
 ## The issue
@@ -116,6 +116,7 @@ Stateless in v1. The Slack thread is the source of truth.
 - Each turn the bot reads the thread with `conversations.replies` (with `include_all_metadata=true`) and sends it to Claude.
 - The current draft is split across the draft message: small flat fields (status `draft`/`superseded`/`filed`/`cancelled`, repo, language, title, version) in Slack message metadata, and the raw markdown body in the message's top-level `text`. Slack documents no metadata size limit, so the body stays out of it.
 - Only the newest draft in a thread is current. Posting a draft marks every earlier open one `superseded` and removes its buttons; button handlers act only on a draft whose status is `draft`.
+- The parent message the bot posts for `/requirements` carries the requester and the command text in its metadata (`event_type` `requirements_opening`); each turn reads it as that user's opening message.
 - A *Revisar* click posts a prompt whose metadata (`event_type` `requirements_revision`) marks the thread as waiting for the change until the next draft.
 - When the thread is sent to Claude, each draft message is shown with its version, status, title and repo above the body, so a revision can keep or change them.
 - Button handlers re-fetch the clicked message by `container.channel_id` + `container.message_ts`, since click payloads are not documented to carry metadata. Status changes are written back with `chat.update`.
