@@ -7,6 +7,16 @@ export class FakeGithub implements GithubClient {
   readonly createdLabels: Array<{ repo: string; label: LabelSpec }> = [];
   private readonly labels = new Map<string, Set<string>>();
 
+  /**
+   * Repos the App installation can access (the allowlist). Defaults to the repos the tests use;
+   * replace or push to change it.
+   */
+  installedRepos: string[] = ["acme/foody", "acme/docs"];
+  /** Calls to `listRepos`, to observe caching. */
+  listRepoCalls = 0;
+  /** When set, the next `listRepos` throws this error. */
+  failNextList: Error | undefined;
+
   /** When set, the next `createIssue` throws this error. */
   failNextCreate: Error | undefined;
 
@@ -34,6 +44,16 @@ export class FakeGithub implements GithubClient {
     const created = { number, url: `https://github.com/${issue.repo}/issues/${number}` };
     this.issues.push({ ...issue, labels, ...created });
     return created;
+  }
+
+  async listRepos(): Promise<string[]> {
+    this.listRepoCalls++;
+    if (this.failNextList) {
+      const error = this.failNextList;
+      this.failNextList = undefined;
+      throw error;
+    }
+    return [...this.installedRepos];
   }
 
   private labelsOf(repo: string): Set<string> {

@@ -17,6 +17,11 @@ export const config = {
    * the opening message and the latest draft (see spec, "State").
    */
   contextBudgetChars: 400_000,
-  /** Target repo → issue language. Repos not listed get Spanish issues. */
+  /**
+   * How long the list of repos the GitHub App can access (the allowlist) is cached. A repo
+   * missing from it is re-checked once before being rejected.
+   */
+  allowlistMaxAgeMs: 10 * 60 * 1000,
+  /** Target repo → issue language. Repos not listed get Spanish issues. Keys match case-insensitively. */
   repoLanguages: {} satisfies Record<string, IssueLanguage> as Record<string, IssueLanguage>,
 } as const;

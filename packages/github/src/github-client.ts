@@ -30,6 +30,8 @@ export interface GithubClient {
   /** Creates the label in the repo if it does not exist; leaves an existing one untouched. */
   ensureLabel(repo: string, label: LabelSpec): Promise<void>;
   createIssue(issue: NewIssue): Promise<CreatedIssue>;
+  /** Every repo (`owner/name`, as GitHub spells it) the App's installations can access: the allowlist. */
+  listRepos(): Promise<string[]>;
 }
 
 export interface GithubAppCredentials {
@@ -92,6 +94,15 @@ export function createGithubAppClient(credentials: GithubAppCredentials): Github
         labels: issue.labels,
       });
       return { number: data.number, url: data.html_url };
+    },
+
+    async listRepos() {
+      // GET /app/installations, then GET /installation/repositories for each installation.
+      const repos: string[] = [];
+      for await (const { repository } of app.eachRepository.iterator()) {
+        repos.push(repository.full_name);
+      }
+      return repos;
     },
   };
 }

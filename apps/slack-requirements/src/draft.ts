@@ -157,8 +157,10 @@ export function draftMessage(params: {
   language: IssueLanguage;
   origin: string;
   version: number;
+  /** Shown under the preview, e.g. why the repo the model proposed was not used. */
+  note?: string;
 }): DraftMessage {
-  const { draft, repo, language, origin, version } = params;
+  const { draft, repo, language, origin, version, note } = params;
   const text = renderBody(draft, language, origin);
   const state: DraftState = {
     status: "draft",
@@ -169,7 +171,11 @@ export function draftMessage(params: {
   };
   return {
     text,
-    blocks: [...previewBlocks(state, text), actionsBlock(version)],
+    blocks: [
+      ...previewBlocks(state, text),
+      ...(note ? [noteBlock(note)] : []),
+      actionsBlock(version),
+    ],
     metadata: { event_type: DRAFT_EVENT_TYPE, event_payload: state },
   };
 }
@@ -180,10 +186,11 @@ export function closedDraftBlocks(
   text: string,
   note: string,
 ): types.KnownBlock[] {
-  return [
-    ...previewBlocks(state, text),
-    { type: "context", elements: [{ type: "mrkdwn", text: note }] },
-  ];
+  return [...previewBlocks(state, text), noteBlock(note)];
+}
+
+function noteBlock(note: string): types.KnownBlock {
+  return { type: "context", elements: [{ type: "mrkdwn", text: note }] };
 }
 
 function previewBlocks(state: DraftState, text: string): types.KnownBlock[] {
