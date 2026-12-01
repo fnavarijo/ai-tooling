@@ -119,7 +119,7 @@ Stateless in v1. The Slack thread is the source of truth.
 - A *Revisar* click posts a prompt whose metadata (`event_type` `requirements_revision`) marks the thread as waiting for the change until the next draft.
 - When the thread is sent to Claude, each draft message is shown with its version, status, title and repo above the body, so a revision can keep or change them.
 - Button handlers re-fetch the clicked message by `container.channel_id` + `container.message_ts`, since click payloads are not documented to carry metadata. Status changes are written back with `chat.update`.
-- Long threads: when the history exceeds the context budget, drop the oldest messages first, always keeping the opening message and the latest draft. The budget is a character count (`contextBudgetChars` in `config.ts`), so it is measured without calling the API. The newest message, which the turn answers, is also always kept.
+- Long threads: when the history exceeds the context budget, drop the oldest messages first, always keeping the opening message and the latest draft that is not `superseded`. The budget is a character count (`contextBudgetChars` in `config.ts`), so it is measured without calling the API. The newest message, which the turn answers, is also always kept.
 
 ## Skills
 
