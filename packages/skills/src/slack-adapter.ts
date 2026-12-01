@@ -15,7 +15,7 @@ export function wrapForSlack(skill: Skill, options: SlackAdapterOptions = {}): s
   const tools = options.tools ?? [];
   const toolsLine =
     tools.length > 0
-      ? `You can call these tools to look up facts: ${tools.join(", ")}. Use them instead of asking the user for facts.`
+      ? `When the conversation has a target repo, you can call these read-only tools on it: ${tools.join(", ")}. Settle facts about the repo (what exists, how it works, its conventions) with them before asking the user; ask only what the repo cannot answer. Early on, search for duplicate or related issues and mention them by number (e.g. "ya existe #42 sobre esto"). If a lookup fails, carry on without it.`
       : "You have no tools in this conversation. When a fact is needed, say what you would check and ask only the questions that do not depend on it.";
 
   const draftSection = options.draftTool
