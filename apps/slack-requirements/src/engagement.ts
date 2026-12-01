@@ -5,6 +5,7 @@ import {
   type ToolLoopResult,
   type Usage,
 } from "@ai-tooling/llm";
+import { config } from "./config.js";
 import { toConversation } from "./conversation.js";
 import {
   closedDraftBlocks,
@@ -52,6 +53,8 @@ export interface EngagementDeps {
   /** Our bot's user ID (from `auth.test`), used to recognise mentions. */
   botUserId: string;
   repos: RepoSettings;
+  /** Context budget in characters; longer threads are trimmed. Defaults to `config.contextBudgetChars`. */
+  contextBudgetChars?: number;
 }
 
 export interface MentionEvent {
@@ -89,6 +92,7 @@ export interface DraftClick {
  */
 export function createEngagement(deps: EngagementDeps) {
   const { slack, llm, skill, log, botId, botUserId, repos } = deps;
+  const budgetChars = deps.contextBudgetChars ?? config.contextBudgetChars;
   const engaged = new Set<string>();
   const enqueue = createKeyedQueue();
   const key = (channel: string, threadTs: string) => `${channel}:${threadTs}`;
@@ -114,6 +118,7 @@ export function createEngagement(deps: EngagementDeps) {
       botId,
       botUserId,
       skipBotTexts: [strings.genericError],
+      budgetChars,
     });
     // An earlier turn already answered everything (e.g. two quick messages, one reply).
     // Sending a conversation that ends with the assistant would also be a prefill, which the model rejects.
