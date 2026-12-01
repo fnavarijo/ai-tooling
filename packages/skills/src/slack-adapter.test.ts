@@ -42,6 +42,15 @@ describe("wrapForSlack", () => {
     );
   });
 
+  it("tells the model to look facts up with its tools before asking, and to mention related issues", () => {
+    const withTools = wrapForSlack(skill, { tools: ["search_issues", "read_file", "search_code"] });
+    expect(withTools).toMatch(/before asking the user/i);
+    expect(withTools).toMatch(/duplicate or related issues/i);
+    expect(withTools).toMatch(/ya existe #42/);
+    expect(withTools).toMatch(/read-only/i);
+    expect(withTools).not.toMatch(/no tools/i);
+  });
+
   it("makes the draft tool, not a text summary, the way a conversation ends", () => {
     const withDraft = wrapForSlack(skill, { draftTool: "propose_draft" });
     expect(withDraft).toMatch(/call `propose_draft` instead of/i);

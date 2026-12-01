@@ -1,4 +1,8 @@
-import { createGithubAppClient } from "@ai-tooling/github";
+import {
+  createGithubAppClient,
+  createGithubAppReader,
+  RESEARCH_TOOL_NAMES,
+} from "@ai-tooling/github";
 import { createAnthropicClient } from "@ai-tooling/llm";
 import { loadSkill, wrapForSlack } from "@ai-tooling/skills";
 import { App, type BlockAction, LogLevel } from "@slack/bolt";
@@ -23,16 +27,18 @@ export async function createBoltApp(env: Env, logger: Logger): Promise<App> {
 
   const skillName = config.activeSkill;
   const skill = await loadSkill(skillName);
+  const githubCredentials = { appId: env.GITHUB_APP_ID, privateKey: env.GITHUB_APP_PRIVATE_KEY };
   const engagement = createEngagement({
     slack: createSlackWebAdapter(app.client),
     llm: createAnthropicClient(env.ANTHROPIC_API_KEY),
-    github: createGithubAppClient({
-      appId: env.GITHUB_APP_ID,
-      privateKey: env.GITHUB_APP_PRIVATE_KEY,
-    }),
+    github: createGithubAppClient(githubCredentials),
+    reader: createGithubAppReader(githubCredentials),
     skill: {
       name: skillName,
-      systemPrompt: wrapForSlack(skill, { draftTool: proposeDraftTool.name }),
+      systemPrompt: wrapForSlack(skill, {
+        tools: [...RESEARCH_TOOL_NAMES],
+        draftTool: proposeDraftTool.name,
+      }),
       ...config.skills[skillName],
     },
     log: logger,

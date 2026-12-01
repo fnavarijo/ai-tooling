@@ -110,6 +110,11 @@ All tools act on the target repo through the GitHub App installation.
 
 The model proposes the draft; the button handler performs the write. The model has no path to GitHub writes.
 
+- The three read tools sit on a read-only `GithubReader` in `packages/github`, separate from the write client, and are bound to the turn's target repo in code: their inputs have no `repo` field. The turn's target repo is the latest draft's repo, else the channel default, else the last `owner/name` a person wrote in the thread (how a DM names its repo before the first draft), and only ever an allowlisted one. A turn with no such repo gets no research tools.
+- Search returns at most 10 hits; every tool result is capped at 20,000 characters and marked as truncated beyond that.
+- GitHub failures (rate limits, missing paths, invalid queries) go back to the model as error tool results; they never fail the turn.
+- Tool calls are listed by name in the per-turn log line.
+
 ## State
 
 Stateless in v1. The Slack thread is the source of truth.
