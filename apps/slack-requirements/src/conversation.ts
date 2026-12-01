@@ -11,7 +11,7 @@ export interface ConversationOptions {
   skipBotTexts?: string[];
   /**
    * Context budget, in characters of turn content. Over it, the oldest messages are dropped
-   * first; the opening message, the latest draft and the newest message are always kept, even
+   * first; the opening message, the latest non-superseded draft and the newest message are always kept, even
    * if they alone exceed it.
    */
   budgetChars?: number;
@@ -71,7 +71,9 @@ function toEntries(thread: ThreadMessage[], options: ConversationOptions): Entry
       pinned: entries.length === 0,
     };
     entries.push(entry);
-    if (ours && readDraftState(message.metadata)) latestDraft = entry;
+    // A superseded draft was replaced by a newer one; the current draft is the one to keep.
+    const draft = ours ? readDraftState(message.metadata) : undefined;
+    if (draft && draft.status !== "superseded") latestDraft = entry;
   }
 
   if (latestDraft) latestDraft.pinned = true;

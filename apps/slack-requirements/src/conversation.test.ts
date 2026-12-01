@@ -8,13 +8,18 @@ const options = { botId: BOT_ID, botUserId: "U_BOT" };
 
 const user = (ts: string, text: string): ThreadMessage => ({ ts, user: "U_ANA", text });
 const bot = (ts: string, text: string): ThreadMessage => ({ ts, botId: BOT_ID, text });
-const draft = (ts: string, text: string, version: number): ThreadMessage => ({
+const draft = (
+  ts: string,
+  text: string,
+  version: number,
+  status: "draft" | "superseded" = "draft",
+): ThreadMessage => ({
   ts,
   botId: BOT_ID,
   text,
   metadata: {
     eventType: DRAFT_EVENT_TYPE,
-    payload: { status: "draft", repo: "acme/foody", language: "es", title: "T", version },
+    payload: { status, repo: "acme/foody", language: "es", title: "T", version },
   },
 });
 
@@ -74,6 +79,21 @@ describe("toConversation with a context budget", () => {
     expect(text).toContain("second draft ");
     expect(text).not.toContain("first draft ");
     expect(text.length).toBeLessThanOrEqual(1_200);
+  });
+
+  it("keeps the latest non-superseded draft, not a superseded one posted after it", () => {
+    const thread = [
+      ...longThread(5),
+      draft("d2", "current draft ".padEnd(500, "2"), 2),
+      ...longThread(10).slice(1),
+      // Out of order on purpose: a superseded draft later in the thread is not the current one.
+      draft("d1", "old draft ".padEnd(500, "1"), 1, "superseded"),
+      ...longThread(10).slice(1),
+    ];
+    const text = contents(toConversation(thread, { ...options, budgetChars: 1_200 }));
+
+    expect(text).toContain("current draft ");
+    expect(text).not.toContain("old draft ");
   });
 
   it("keeps the opening, the latest draft and the newest message even when they alone exceed the budget", () => {
