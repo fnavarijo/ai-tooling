@@ -21,5 +21,7 @@ describe("main", () => {
     expect(line.msg).toContain("SLACK_BOT_TOKEN is missing");
     expect(line.msg).toContain("SLACK_APP_TOKEN is missing");
     expect(line.msg).toContain("ANTHROPIC_API_KEY is missing");
+    expect(line.msg).toContain("GITHUB_APP_ID is missing");
+    expect(line.msg).toContain("GITHUB_APP_PRIVATE_KEY is missing");
   });
 });

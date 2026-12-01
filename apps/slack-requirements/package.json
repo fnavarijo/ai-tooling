@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ai-tooling/github": "workspace:*",
     "@ai-tooling/llm": "workspace:*",
     "@ai-tooling/skills": "workspace:*",
     "@slack/bolt": "^5.1.0",

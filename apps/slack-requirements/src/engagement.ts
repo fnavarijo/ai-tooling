@@ -1,3 +1,4 @@
+import type { GithubClient } from "@ai-tooling/github";
 import {
   type Effort,
   type LlmClient,
@@ -48,6 +49,8 @@ export interface RepoSettings {
 export interface EngagementDeps {
   slack: SlackPort;
   llm: LlmClient;
+  /** Only the Crear handler writes to GitHub; the model never gets this client. */
+  github: GithubClient;
   skill: RunnableSkill;
   log: Logger;
   /** Our bot's `bot_id` (from `auth.test`), used to recognise our own posts in a thread. */
@@ -93,7 +96,7 @@ export interface DraftClick {
  * draft was filed or cancelled is closed: the bot no longer answers in it.
  */
 export function createEngagement(deps: EngagementDeps) {
-  const { slack, llm, skill, log, botId, botUserId, repos } = deps;
+  const { slack, llm, github, skill, log, botId, botUserId, repos } = deps;
   const budgetChars = deps.contextBudgetChars ?? config.contextBudgetChars;
   const engaged = new Set<string>();
   const enqueue = createKeyedQueue();
@@ -251,6 +254,52 @@ export function createEngagement(deps: EngagementDeps) {
       });
     },
 
+    /** Crear: files the draft as an issue, then closes the draft and the thread. Anyone may click. */
+    async onCreate(click: DraftClick): Promise<void> {
+      const found = await slack.readMessage(click.channel, click.messageTs);
+      if (!found || found.botId !== botId || !found.threadTs) return;
+      const { threadTs } = found;
+      return inThread(click.channel, threadTs, async () => {
+        // Re-read inside the queue: an earlier click may have filed or cancelled it meanwhile.
+        const message = await slack.readMessage(click.channel, click.messageTs);
+        const state = message && readDraftState(message.metadata);
+        if (!message || state?.status !== "draft") return;
+        if (!state.repo) {
+          await slack.postInThread({
+            channel: click.channel,
+            threadTs,
+            text: strings.repoMissingOnCreate,
+          });
+          return;
+        }
+        const body = unescapeSlack(message.text);
+        await github.ensureLabel(state.repo, REQUIREMENTS_LABEL);
+        const issue = await github.createIssue({
+          repo: state.repo,
+          title: state.title,
+          body,
+          labels: [REQUIREMENTS_LABEL.name],
+        });
+        const filed: DraftState = { ...state, status: "filed" };
+        await slack.updateMessage({
+          channel: click.channel,
+          ts: click.messageTs,
+          text: message.text,
+          blocks: closedDraftBlocks(
+            filed,
+            body,
+            strings.filedNote(click.user, issue.url, issue.number),
+          ),
+          metadata: { event_type: message.metadata?.eventType ?? "", event_payload: filed },
+        });
+        await slack.postInThread({
+          channel: click.channel,
+          threadTs,
+          text: strings.filedReply(issue.url, issue.number),
+        });
+      });
+    },
+
     /** Revisar: asks what to change; the next message in the thread then produces an updated draft. */
     async onRevise(click: DraftClick): Promise<void> {
       const found = await slack.readMessage(click.channel, click.messageTs);
@@ -303,6 +352,13 @@ export function createEngagement(deps: EngagementDeps) {
     },
   };
 }
+
+/** Applied to every filed issue; created in the repo if missing (see spec, "Metadata"). */
+const REQUIREMENTS_LABEL = {
+  name: "requirements",
+  color: "1d76db",
+  description: "Requisito redactado desde Slack",
+};
 
 const languageNames: Record<IssueLanguage, string> = { es: "Spanish", en: "English" };
 
