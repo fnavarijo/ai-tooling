@@ -46,12 +46,18 @@ export async function createBoltApp(env: Env, logger: Logger): Promise<App> {
       user: click.user.id,
     });
   });
-  // Crear (#5) and Revisar (#6) are shown but not wired yet: ack so Slack shows no error.
-  // Replace these registrations when wiring them.
-  app.action(DRAFT_ACTIONS.create, async ({ ack }) => {
+  app.action(DRAFT_ACTIONS.revise, async ({ ack, body }) => {
     await ack();
+    const click = body as BlockAction;
+    await engagement.onRevise({
+      channel: click.container.channel_id,
+      messageTs: click.container.message_ts,
+      user: click.user.id,
+    });
   });
-  app.action(DRAFT_ACTIONS.revise, async ({ ack }) => {
+  // Crear (#5) is shown but not wired yet: ack so Slack shows no error.
+  // Replace this registration when wiring it.
+  app.action(DRAFT_ACTIONS.create, async ({ ack }) => {
     await ack();
   });
 

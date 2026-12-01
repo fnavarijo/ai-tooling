@@ -129,7 +129,8 @@ function renderBody(draft: DraftInput, language: IssueLanguage, origin: string):
   return `${sections.join("\n\n")}\n\n---\n${h.origin}: ${origin}`;
 }
 
-export type DraftStatus = "draft" | "filed" | "cancelled";
+/** `superseded`: a newer draft in the thread replaced this one; only the newest open draft can be filed. */
+export type DraftStatus = "draft" | "superseded" | "filed" | "cancelled";
 
 /** The flat draft state kept in the draft message's metadata. */
 // A type alias rather than an interface, so it fits Slack's flat metadata payload type.
@@ -218,8 +219,17 @@ function actionsBlock(version: number): types.KnownBlock {
   };
 }
 
+/**
+ * How a draft reads to the model on later turns. The message text is only the rendered body;
+ * title and repo live in metadata, so they are spelled out for a revision to keep or change.
+ */
+export function draftForModel(state: DraftState, body: string): string {
+  const repo = state.repo || "(unknown)";
+  return `[Draft v${state.version}, ${state.status}]\nTitle: ${state.title}\nRepo: ${repo}\n\n${body}`;
+}
+
 const draftStateSchema = z.object({
-  status: z.enum(["draft", "filed", "cancelled"]),
+  status: z.enum(["draft", "superseded", "filed", "cancelled"]),
   repo: z.string(),
   language: z.enum(["es", "en"]),
   title: z.string(),
