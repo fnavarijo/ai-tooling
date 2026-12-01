@@ -1,10 +1,14 @@
+import { createAnthropicClient } from "@ai-tooling/llm";
+import { loadSkill, wrapForSlack } from "@ai-tooling/skills";
 import { App, LogLevel } from "@slack/bolt";
+import type { Logger } from "pino";
+import { config } from "./config.js";
 import { createEngagement } from "./engagement.js";
 import type { Env } from "./env.js";
 import { createSlackWebAdapter } from "./slack-web-adapter.js";
 
 /** Builds the Bolt app in Socket Mode and wires Slack events to the engagement logic. */
-export async function createBoltApp(env: Env): Promise<App> {
+export async function createBoltApp(env: Env, logger: Logger): Promise<App> {
   const app = new App({
     token: env.SLACK_BOT_TOKEN,
     appToken: env.SLACK_APP_TOKEN,
@@ -15,11 +19,15 @@ export async function createBoltApp(env: Env): Promise<App> {
   const auth = await app.client.auth.test();
   if (!auth.bot_id || !auth.user_id) throw new Error("auth.test did not return bot_id and user_id");
 
+  const skillName = config.activeSkill;
+  const skill = await loadSkill(skillName);
   const engagement = createEngagement({
     slack: createSlackWebAdapter(app.client),
+    llm: createAnthropicClient(env.ANTHROPIC_API_KEY),
+    skill: { name: skillName, systemPrompt: wrapForSlack(skill), ...config.skills[skillName] },
+    log: logger,
     botId: auth.bot_id,
     botUserId: auth.user_id,
-    log: { error: (details, message) => app.logger.error(message, details) },
   });
 
   // Events are acked by Bolt before listeners run, so slow work here is fine.
@@ -29,6 +37,7 @@ export async function createBoltApp(env: Env): Promise<App> {
       ts: event.ts,
       text: event.text,
       ...(event.thread_ts ? { threadTs: event.thread_ts } : {}),
+      ...(event.user ? { user: event.user } : {}),
     });
   });
 
@@ -38,6 +47,7 @@ export async function createBoltApp(env: Env): Promise<App> {
       channel: string;
       ts: string;
       thread_ts?: string;
+      user?: string;
       text?: string;
       subtype?: string;
       bot_id?: string;
@@ -47,13 +57,14 @@ export async function createBoltApp(env: Env): Promise<App> {
       ts: m.ts,
       text: m.text ?? "",
       ...(m.thread_ts ? { threadTs: m.thread_ts } : {}),
+      ...(m.user ? { user: m.user } : {}),
       ...(m.subtype ? { subtype: m.subtype } : {}),
       ...(m.bot_id ? { botId: m.bot_id } : {}),
     });
   });
 
   app.error(async (error) => {
-    app.logger.error("Unhandled Bolt error", error);
+    logger.error({ err: error }, "unhandled Bolt error");
   });
 
   return app;

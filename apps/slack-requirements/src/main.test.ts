@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 const appDir = fileURLToPath(new URL("..", import.meta.url));
 
 describe("main", () => {
-  it("exits with a clear error before connecting when config is missing", () => {
+  it("logs a fatal error and exits before connecting when config is missing", () => {
     const result = spawnSync(process.execPath, ["--import", "tsx", "src/main.ts"], {
       cwd: appDir,
       env: { PATH: process.env.PATH },
@@ -14,8 +14,12 @@ describe("main", () => {
     });
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain("Invalid environment configuration");
-    expect(result.stderr).toContain("SLACK_BOT_TOKEN is missing");
-    expect(result.stderr).toContain("SLACK_APP_TOKEN is missing");
+    // pino writes one JSON line per entry.
+    const line = JSON.parse(result.stdout.trim().split("\n").at(-1) ?? "{}");
+    expect(line.level).toBe(60);
+    expect(line.msg).toContain("Invalid environment configuration");
+    expect(line.msg).toContain("SLACK_BOT_TOKEN is missing");
+    expect(line.msg).toContain("SLACK_APP_TOKEN is missing");
+    expect(line.msg).toContain("ANTHROPIC_API_KEY is missing");
   });
 });

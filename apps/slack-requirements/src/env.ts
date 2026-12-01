@@ -3,6 +3,7 @@ import { z } from "zod";
 const envSchema = z.object({
   SLACK_BOT_TOKEN: z.string().startsWith("xoxb-", "must be a bot token starting with xoxb-"),
   SLACK_APP_TOKEN: z.string().startsWith("xapp-", "must be an app-level token starting with xapp-"),
+  ANTHROPIC_API_KEY: z.string().min(1, "must not be empty"),
 });
 
 export type Env = z.infer<typeof envSchema>;

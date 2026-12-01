@@ -1,12 +1,20 @@
+import { pino } from "pino";
 import { createBoltApp } from "./bolt-app.js";
 import { loadEnv } from "./env.js";
 
+const logger = pino({ name: "slack-requirements" });
+
 const config = loadEnv(process.env);
 if (!config.ok) {
-  console.error(config.error);
+  logger.fatal(config.error);
   process.exit(1);
 }
 
-const app = await createBoltApp(config.env);
-await app.start();
-console.log("slack-requirements connected over Socket Mode");
+try {
+  const app = await createBoltApp(config.env, logger);
+  await app.start();
+  logger.info("connected over Socket Mode");
+} catch (error) {
+  logger.fatal({ err: error }, "failed to start");
+  process.exit(1);
+}
