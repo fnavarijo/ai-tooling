@@ -6,6 +6,7 @@ import {
   type ToolLoopResult,
   type Usage,
 } from "@ai-tooling/llm";
+import { createRepoAllowlist } from "./allowlist.js";
 import { config } from "./config.js";
 import { toConversation } from "./conversation.js";
 import {
@@ -112,6 +113,9 @@ export interface DraftClick {
 export function createEngagement(deps: EngagementDeps) {
   const { slack, llm, github, reader, skill, log, botId, botUserId, repos } = deps;
   const budgetChars = deps.contextBudgetChars ?? config.contextBudgetChars;
+  const allowlist = createRepoAllowlist(() => github.listRepos(), {
+    maxAgeMs: config.allowlistMaxAgeMs,
+  });
   const engaged = new Set<string>();
   const enqueue = createKeyedQueue();
   const key = (channel: string, threadTs: string) => `${channel}:${threadTs}`;
@@ -154,7 +158,8 @@ export function createEngagement(deps: EngagementDeps) {
         asksForDraft(last.content));
 
     // Research tools act on the target repo only; with none yet, the model gets no tools.
-    const researchRepo = repos.channelDefaults[channel];
+    const allowed = await allowlist.list();
+    const researchRepo = reader ? await researchTarget(channel, thread, allowed) : undefined;
     const started = performance.now();
     const logTurn = (outcome: string, usage: Usage, toolCalls: string[]) =>
       log.info(
@@ -177,7 +182,7 @@ export function createEngagement(deps: EngagementDeps) {
         client: llm,
         model: skill.model,
         effort: skill.effort,
-        system: `${skill.systemPrompt}\n${repoContext(repos, channel)}`,
+        system: `${skill.systemPrompt}\n${repoContext(repos, channel, allowed, researchRepo)}`,
         messages,
         tools: researchRepo && reader ? createResearchTools(reader, researchRepo) : [],
         finishTool: proposeDraftTool,
@@ -192,19 +197,25 @@ export function createEngagement(deps: EngagementDeps) {
 
     if (result.outcome === "finish") {
       const draft = parseDraftInput(result.input);
-      const repo = repos.channelDefaults[channel] ?? (draft.repo || undefined);
+      const { repo, rejected } = await chooseRepo(channel, draft.repo);
       if (!repo) {
-        // No default here (a DM) and the model did not settle one: ask before showing a draft.
-        await slack.postInThread({ channel, threadTs, text: strings.askRepo });
+        // No usable repo (a DM, or a default the App cannot access): ask before showing a draft.
+        const text = rejected
+          ? strings.askRepoAfterRefusal(rejected, await allowlist.list())
+          : strings.askRepo;
+        await slack.postInThread({ channel, threadTs, text });
         engaged.add(threadId);
         return;
       }
       const message = draftMessage({
         draft,
         repo,
-        language: (repo && repos.languages[repo]) || "es",
+        language: repo ? languageOf(repos, repo) : "es",
         origin: await slack.permalink(channel, threadTs),
         version: draftsIn(thread).length + 1,
+        ...(rejected
+          ? { note: strings.repoNotAllowedInDraft(rejected, await allowlist.list()) }
+          : {}),
       });
       await slack.postInThread({ channel, threadTs, ...message });
       engaged.add(threadId);
@@ -215,6 +226,52 @@ export function createEngagement(deps: EngagementDeps) {
     if (result.text === "") throw new Error("model returned an empty reply");
     await slack.postInThread({ channel, threadTs, text: result.text });
     engaged.add(threadId);
+  }
+
+  /**
+   * The draft's target repo, always an allowlisted one: the model's choice when the App can
+   * access it (the conversation pointed there, or a revision changed it), else the channel default
+   * when allowlisted, else none. `rejected` is the model's choice when the App cannot access it.
+   */
+  async function chooseRepo(
+    channel: string,
+    proposed: string,
+  ): Promise<{ repo: string | undefined; rejected?: string }> {
+    const wanted = proposed.trim();
+    const chosen = wanted ? await allowlist.resolve(wanted) : undefined;
+    if (chosen) return { repo: chosen };
+    const fallback = repos.channelDefaults[channel];
+    const repo = fallback ? await allowlist.resolve(fallback) : undefined;
+    return wanted ? { repo, rejected: wanted } : { repo };
+  }
+
+  /**
+   * The allowlisted repo this turn's research tools act on: the latest draft's repo, else the
+   * channel default, else the last allowlisted `owner/name` a person wrote in the thread (how a
+   * DM names its repo before the first draft). Undefined when none is allowlisted.
+   */
+  async function researchTarget(
+    channel: string,
+    thread: ThreadMessage[],
+    allowed: string[],
+  ): Promise<string | undefined> {
+    const match = (repo: string) => allowed.find((r) => r.toLowerCase() === repo.toLowerCase());
+    const latestDraft = draftsIn(thread)
+      .filter((d) => d.status !== "superseded")
+      .at(-1);
+    const fromDraft = latestDraft?.repo ? match(latestDraft.repo) : undefined;
+    if (fromDraft) return fromDraft;
+    const configured = repos.channelDefaults[channel];
+    const fromChannel = configured ? match(configured) : undefined;
+    if (fromChannel) return fromChannel;
+    for (const message of [...thread].reverse()) {
+      if (message.botId !== undefined) continue;
+      for (const [candidate] of Array.from(message.text.matchAll(REPO_MENTION)).reverse()) {
+        const found = match(candidate);
+        if (found) return found;
+      }
+    }
+    return undefined;
   }
 
   /** Marks the thread's earlier open drafts superseded and removes their buttons: only the newest can be filed. */
@@ -338,10 +395,20 @@ export function createEngagement(deps: EngagementDeps) {
           });
           return;
         }
+        // Checked at click time too: the draft's metadata may predate a change to the installation.
+        const repo = await allowlist.resolve(state.repo);
+        if (!repo) {
+          await slack.postInThread({
+            channel: click.channel,
+            threadTs,
+            text: strings.repoNotAllowedOnCreate(state.repo, await allowlist.list()),
+          });
+          return;
+        }
         const body = unescapeSlack(message.text);
-        await github.ensureLabel(state.repo, REQUIREMENTS_LABEL);
+        await github.ensureLabel(repo, REQUIREMENTS_LABEL);
         const issue = await github.createIssue({
-          repo: state.repo,
+          repo,
           title: state.title,
           body,
           labels: [REQUIREMENTS_LABEL.name],
@@ -426,16 +493,41 @@ const REQUIREMENTS_LABEL = {
   description: "Requisito redactado desde Slack",
 };
 
+/** The issue language configured for a repo (keys match case-insensitively); Spanish by default. */
+function languageOf(repos: RepoSettings, repo: string): IssueLanguage {
+  const key = Object.keys(repos.languages).find((k) => k.toLowerCase() === repo.toLowerCase());
+  return (key && repos.languages[key]) || "es";
+}
+
+/** An `owner/name` written in a message. */
+const REPO_MENTION = /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/g;
+
 const languageNames: Record<IssueLanguage, string> = { es: "Spanish", en: "English" };
 
-/** Tells the model where the issue goes and which language to write it in. Stable per channel. */
-function repoContext(repos: RepoSettings, channel: string): string {
-  const repo = repos.channelDefaults[channel];
-  if (!repo) {
-    return `# Target repository\n\nThis conversation has no default repo. Before proposing the draft, settle which repo the issue is for: infer it from the conversation if it is clear, otherwise ask. Put it in the draft as owner/name. Write the issue in Spanish unless the user says that repo's issues are in English. You have no research tools in this conversation, since they need a target repo.`;
+/**
+ * Tells the model which repos it may target, each with its issue language, and which one is the
+ * channel's default. Stable per channel while the allowlist does not change.
+ */
+function repoContext(
+  repos: RepoSettings,
+  channel: string,
+  allowed: string[],
+  researchRepo: string | undefined,
+): string {
+  const heading = "# Target repository\n\n";
+  const research = researchRepo
+    ? `Your research tools act on ${researchRepo}.`
+    : "You have no research tools in this conversation, since they need a target repo the GitHub App can access.";
+  if (allowed.length === 0) {
+    return `${heading}The GitHub App cannot access any repo yet, so no issue can be filed. Leave repo empty in the draft. ${research}`;
   }
-  const language = languageNames[repos.languages[repo] ?? "es"];
-  return `# Target repository\n\nThe issue goes to ${repo}. Write the issue (every field of the draft) in ${language}, whatever language the conversation is in.`;
+  const list = allowed.map((r) => `- ${r} (${languageNames[languageOf(repos, r)]})`).join("\n");
+  const configured = repos.channelDefaults[channel];
+  const fallback = configured && allowed.find((r) => r.toLowerCase() === configured.toLowerCase());
+  const choice = fallback
+    ? `This channel's default repo is ${fallback}. Keep it unless the conversation is clearly about another repo from the list; then put that repo in the draft instead.`
+    : "This conversation has no default repo. Before proposing the draft, settle which repo from the list the issue is for: infer it from the conversation if it is clear, otherwise ask. Put it in the draft as owner/name.";
+  return `${heading}Issues can only be filed in these repos, each written in the language shown:\n${list}\n\n${choice} Never propose a repo outside the list. Write the issue (every field of the draft) in the target repo's language, whatever language the conversation is in.\n\n${research}`;
 }
 
 /** Our draft messages, rewritten so the model sees each draft's title, repo and unescaped body. */

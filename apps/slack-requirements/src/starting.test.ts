@@ -15,6 +15,7 @@ function setup() {
   const slack = new FakeSlack(BOT_ID);
   const llm = new FakeLlm();
   const github = new FakeGithub();
+  github.installedRepos.push("acme/shop");
   const engagement = createEngagement({
     slack,
     llm,

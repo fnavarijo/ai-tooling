@@ -1,6 +1,4 @@
-import { App } from "@octokit/app";
-import { Octokit } from "@octokit/rest";
-import { parseRepo } from "./repo.js";
+import { createInstallations, statusOf } from "./installations.js";
 
 export interface LabelSpec {
   name: string;
@@ -30,6 +28,8 @@ export interface GithubClient {
   /** Creates the label in the repo if it does not exist; leaves an existing one untouched. */
   ensureLabel(repo: string, label: LabelSpec): Promise<void>;
   createIssue(issue: NewIssue): Promise<CreatedIssue>;
+  /** Every repo (`owner/name`, as GitHub spells it) the App's installations can access: the allowlist. */
+  listRepos(): Promise<string[]>;
 }
 
 export interface GithubAppCredentials {
@@ -38,33 +38,9 @@ export interface GithubAppCredentials {
   privateKey: string;
 }
 
-/**
- * GithubClient over a GitHub App. There is no installation ID in config: each repo's
- * installation is looked up once (`GET /repos/{owner}/{repo}/installation`) and cached, so
- * a repo the App is not installed on fails there.
- */
+/** GithubClient over a GitHub App; installations are resolved as in `createInstallations`. */
 export function createGithubAppClient(credentials: GithubAppCredentials): GithubClient {
-  const app = new App({
-    appId: credentials.appId,
-    privateKey: credentials.privateKey,
-    Octokit,
-  });
-  const installations = new Map<string, Promise<Octokit>>();
-
-  function forRepo(fullName: string) {
-    const ref = parseRepo(fullName);
-    const key = fullName.toLowerCase();
-    let octokit = installations.get(key);
-    if (!octokit) {
-      octokit = app.octokit
-        .request("GET /repos/{owner}/{repo}/installation", { ...ref })
-        .then(({ data }) => app.getInstallationOctokit(data.id));
-      // Do not cache failures: the App may be installed later.
-      octokit.catch(() => installations.delete(key));
-      installations.set(key, octokit);
-    }
-    return octokit.then((client) => ({ client, ref }));
-  }
+  const { forRepo, listRepos } = createInstallations(credentials);
 
   return {
     async ensureLabel(repo, label) {
@@ -93,12 +69,7 @@ export function createGithubAppClient(credentials: GithubAppCredentials): Github
       });
       return { number: data.number, url: data.html_url };
     },
-  };
-}
 
-function statusOf(error: unknown): number | undefined {
-  if (typeof error === "object" && error !== null && "status" in error) {
-    return typeof error.status === "number" ? error.status : undefined;
-  }
-  return undefined;
+    listRepos,
+  };
 }

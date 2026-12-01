@@ -193,6 +193,32 @@ describe("Crear", () => {
     ]);
   });
 
+  it("refuses a repo the GitHub App cannot access, names the available ones, and keeps the draft open", async () => {
+    const { slack, github, engagement } = draftedThread({ repo: "acme/secret" });
+
+    await engagement.onCreate(click);
+
+    expect(github.issues).toHaveLength(0);
+    expect(github.createdLabels).toHaveLength(0);
+    expect(slack.updated).toHaveLength(0);
+    expect(slack.posted).toEqual([
+      {
+        channel: "C1",
+        threadTs: "100.1",
+        text: strings.repoNotAllowedOnCreate("acme/secret", ["acme/docs", "acme/foody"]),
+      },
+    ]);
+  });
+
+  it("files in a repo the App was installed on after startup", async () => {
+    const { github, engagement } = draftedThread({ repo: "acme/new" });
+    github.installedRepos.push("acme/new");
+
+    await engagement.onCreate(click);
+
+    expect(github.issues.map((i) => i.repo)).toEqual(["acme/new"]);
+  });
+
   it("apologises and keeps the draft open when GitHub fails, so Crear can be retried", async () => {
     const { slack, github, engagement } = draftedThread();
     github.failNextCreate = new Error("HttpError: Bad credentials");

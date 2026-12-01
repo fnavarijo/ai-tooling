@@ -4,16 +4,20 @@ import type { GithubAppCredentials } from "./github-client.js";
 import { parseRepo, type RepoRef } from "./repo.js";
 
 /**
- * Resolves a repo to an installation client. There is no installation ID in config: each
- * repo's installation is looked up once (`GET /repos/{owner}/{repo}/installation`) and cached,
- * so a repo the App is not installed on fails there. Same lookup as `createGithubAppClient`,
- * kept separate so the read-only reader shares no client object with the writer.
+ * The App's installations, shared by the write client and the read-only reader (each builds its
+ * own, so the reader holds no object the writer uses). There is no installation ID in config:
+ *
+ * - `listRepos` is the allowlist: every repo the App's installations can access
+ *   (`GET /app/installations`, then `GET /installation/repositories` per installation).
+ * - `forRepo` resolves one repo to an installation client: looked up once
+ *   (`GET /repos/{owner}/{repo}/installation`) and cached, so a repo the App is not installed
+ *   on fails there.
  */
-export function createInstallationResolver(credentials: GithubAppCredentials) {
+export function createInstallations(credentials: GithubAppCredentials) {
   const app = new App({ appId: credentials.appId, privateKey: credentials.privateKey, Octokit });
   const installations = new Map<string, Promise<Octokit>>();
 
-  return function forRepo(fullName: string): Promise<{ client: Octokit; ref: RepoRef }> {
+  function forRepo(fullName: string): Promise<{ client: Octokit; ref: RepoRef }> {
     const ref = parseRepo(fullName);
     const key = fullName.toLowerCase();
     let octokit = installations.get(key);
@@ -26,7 +30,17 @@ export function createInstallationResolver(credentials: GithubAppCredentials) {
       installations.set(key, octokit);
     }
     return octokit.then((client) => ({ client, ref }));
-  };
+  }
+
+  async function listRepos(): Promise<string[]> {
+    const repos: string[] = [];
+    for await (const { repository } of app.eachRepository.iterator()) {
+      repos.push(repository.full_name);
+    }
+    return repos;
+  }
+
+  return { forRepo, listRepos };
 }
 
 export function statusOf(error: unknown): number | undefined {

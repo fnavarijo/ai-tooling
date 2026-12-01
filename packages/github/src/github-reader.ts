@@ -1,5 +1,5 @@
 import type { GithubAppCredentials } from "./github-client.js";
-import { createInstallationResolver, statusOf } from "./installations.js";
+import { createInstallations, statusOf } from "./installations.js";
 
 export interface IssueHit {
   number: number;
@@ -48,7 +48,7 @@ const PER_PAGE = 10;
 
 /** GithubReader over a GitHub App installation. Every query is scoped to the given repo. */
 export function createGithubAppReader(credentials: GithubAppCredentials): GithubReader {
-  const forRepo = createInstallationResolver(credentials);
+  const { forRepo } = createInstallations(credentials);
 
   return {
     searchIssues: (repo, query) =>

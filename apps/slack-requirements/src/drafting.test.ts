@@ -11,12 +11,12 @@ const BOT_USER_ID = "U_BOT";
 
 const silentLog: Logger = { info() {}, error() {} };
 
-function setup(slack = new FakeSlack(BOT_ID)) {
+function setup(slack = new FakeSlack(BOT_ID), github = new FakeGithub()) {
   const llm = new FakeLlm();
   const engagement = createEngagement({
     slack,
     llm,
-    github: new FakeGithub(),
+    github,
     log: silentLog,
     botId: BOT_ID,
     botUserId: BOT_USER_ID,
@@ -75,6 +75,19 @@ describe("drafting", () => {
     expect(inDm.llm.requests[0]?.system).toMatch(/no default repo/i);
   });
 
+  it("lists the repos the App can access, each with its issue language, and when to switch", async () => {
+    const inFoody = await grillingThread("C1");
+    const inDm = await grillingThread("D9");
+
+    for (const { llm } of [inFoody, inDm]) {
+      const system = llm.requests[0]?.system ?? "";
+      expect(system).toContain("acme/docs (English)");
+      expect(system).toContain("acme/foody (Spanish)");
+    }
+    expect(inFoody.llm.requests[0]?.system).toMatch(/default.*acme\/foody/i);
+    expect(inFoody.llm.requests[0]?.system).toMatch(/clearly/i);
+  });
+
   it("posts the proposed draft as a preview with its body in text and its state in metadata", async () => {
     const { slack, llm, engagement } = await grillingThread();
     llm.callToolNext("propose_draft", draft);
@@ -111,6 +124,70 @@ describe("drafting", () => {
       language: "en",
     });
     expect(slack.posted.at(-1)?.text).toMatch(/^## Context \/ Problem/);
+  });
+
+  it("switches from the channel default to another allowlisted repo the model picked, in that repo's language", async () => {
+    const { slack, llm, engagement } = await grillingThread("C1");
+    llm.callToolNext("propose_draft", { ...draft, repo: "acme/docs" });
+
+    await engagement.onMessage(userSays(slack, "C1", "100.1", "100.3", "es para la documentación"));
+
+    expect(slack.posted.at(-1)?.metadata?.event_payload).toMatchObject({
+      repo: "acme/docs",
+      language: "en",
+    });
+    expect(slack.posted.at(-1)?.text).toMatch(/^## Context \/ Problem/);
+  });
+
+  it("keeps the channel default when the model picks a repo the App cannot access, and says so", async () => {
+    const { slack, llm, engagement } = await grillingThread("C1");
+    llm.callToolNext("propose_draft", { ...draft, repo: "acme/secret" });
+
+    await engagement.onMessage(userSays(slack, "C1", "100.1", "100.3", "listo"));
+
+    const posted = slack.posted.at(-1);
+    expect(posted?.metadata?.event_payload).toMatchObject({ repo: "acme/foody", language: "es" });
+    expect(JSON.stringify(posted?.blocks)).toContain(
+      strings.repoNotAllowedInDraft("acme/secret", ["acme/docs", "acme/foody"]),
+    );
+  });
+
+  it("asks for the repo in a DM instead of drafting when the model picks one the App cannot access", async () => {
+    const { slack, llm, engagement } = await grillingThread("D9");
+    llm.callToolNext("propose_draft", { ...draft, repo: "acme/secret" });
+
+    await engagement.onMessage(userSays(slack, "D9", "100.1", "100.3", "es para acme/secret"));
+
+    const posted = slack.posted.at(-1);
+    expect(posted?.metadata).toBeUndefined();
+    expect(posted?.text).toBe(
+      strings.askRepoAfterRefusal("acme/secret", ["acme/docs", "acme/foody"]),
+    );
+  });
+
+  it("asks for the repo instead of drafting when the channel default is one the App cannot access", async () => {
+    const github = new FakeGithub();
+    github.installedRepos = ["acme/docs"];
+    const { slack, llm, engagement } = setup(new FakeSlack(BOT_ID), github);
+    await engagement.onMention(userSays(slack, "C1", "100.1", "100.1", "exportar pedidos"));
+    llm.callToolNext("propose_draft", draft);
+
+    await engagement.onMessage(userSays(slack, "C1", "100.1", "100.3", "listo"));
+
+    expect(slack.posted.at(-1)?.metadata).toBeUndefined();
+    expect(slack.posted.at(-1)?.text).toBe(strings.askRepo);
+  });
+
+  it("stores the repo as GitHub spells it, and finds its language whatever the case", async () => {
+    const { slack, llm, engagement } = await grillingThread("D9");
+    llm.callToolNext("propose_draft", { ...draft, repo: "ACME/Docs" });
+
+    await engagement.onMessage(userSays(slack, "D9", "100.1", "100.3", "listo"));
+
+    expect(slack.posted.at(-1)?.metadata?.event_payload).toMatchObject({
+      repo: "acme/docs",
+      language: "en",
+    });
   });
 
   it("numbers each new draft in the thread", async () => {
@@ -352,6 +429,19 @@ describe("drafting", () => {
 
       expect(ctx.slack.posted.at(-1)?.metadata?.event_payload).toMatchObject({
         repo: "acme/docs",
+        version: 2,
+      });
+    });
+
+    it("lets the user change the repo away from the channel default", async () => {
+      const ctx = await draftedThread();
+      ctx.llm.callToolNext("propose_draft", { ...draft, repo: "acme/docs" });
+
+      const posted = await revise(ctx, ctx.draftTs, "va en acme/docs", "100.5");
+
+      expect(posted?.metadata?.event_payload).toMatchObject({
+        repo: "acme/docs",
+        language: "en",
         version: 2,
       });
     });

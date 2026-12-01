@@ -1,3 +1,9 @@
+function availableRepos(available: string[]): string {
+  return available.length > 0
+    ? `Repos disponibles: ${available.map((r) => `\`${r}\``).join(", ")}.`
+    : "La GitHub App no tiene acceso a ningún repo todavía.";
+}
+
 /** Fixed user-facing strings. Spanish only; no i18n framework (see spec, "Users and language"). */
 export const strings = {
   genericError: "Algo falló, intenta de nuevo.",
@@ -20,8 +26,14 @@ export const strings = {
     "No puedo escribir en esta conversación. Invítame al canal o escríbeme por mensaje directo.",
   askRepo:
     "Antes de mostrarte el borrador: ¿en qué repo va el ticket? Respóndeme con owner/nombre.",
+  askRepoAfterRefusal: (repo: string, available: string[]) =>
+    `No tengo acceso a \`${repo}\`. ${availableRepos(available)} ¿En cuál de ellos va el ticket? Respóndeme con owner/nombre.`,
   repoMissingOnCreate:
     "No sé en qué repo crear el ticket. Usa *Revisar* para indicar el repo (owner/nombre) y vuelve a darle a *Crear*.",
+  repoNotAllowedOnCreate: (repo: string, available: string[]) =>
+    `No tengo acceso a \`${repo}\`, así que no puedo crear el ticket ahí. ${availableRepos(available)} Usa *Revisar* para cambiar el repo y vuelve a darle a *Crear*.`,
+  repoNotAllowedInDraft: (repo: string, available: string[]) =>
+    `No tengo acceso a \`${repo}\`. ${availableRepos(available)} Usa *Revisar* para cambiar el repo.`,
   filedNote: (user: string, url: string, number: number) =>
     `Creado por <@${user}> como <${url}|#${number}>.`,
   filedReply: (url: string, number: number) =>
