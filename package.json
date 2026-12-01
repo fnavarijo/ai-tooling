@@ -9,6 +9,7 @@
   },
   "scripts": {
     "build": "turbo run build",
+    "dev": "pnpm --filter @ai-tooling/slack-requirements dev",
     "lint": "turbo run lint lint:root",
     "lint:root": "biome check *.json",
     "format": "biome format --write .",
