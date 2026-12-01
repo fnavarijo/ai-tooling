@@ -6,6 +6,16 @@ import {
   type Usage,
 } from "@ai-tooling/llm";
 import { toConversation } from "./conversation.js";
+import {
+  closedDraftBlocks,
+  type DraftState,
+  draftMessage,
+  type IssueLanguage,
+  parseDraftInput,
+  proposeDraftTool,
+  readDraftState,
+} from "./draft.js";
+import { asksForDraft, repromptToDraft } from "./force-draft.js";
 import { createKeyedQueue } from "./keyed-queue.js";
 import type { SlackPort, ThreadMessage } from "./slack-port.js";
 import { strings } from "./strings.js";
@@ -24,6 +34,14 @@ export interface RunnableSkill {
   effort: Effort;
 }
 
+/** Where issues go and in which language (see spec, "Target repository" and "The issue"). */
+export interface RepoSettings {
+  /** Slack channel ID → default `owner/name`. */
+  channelDefaults: Record<string, string>;
+  /** `owner/name` → issue language; Spanish when absent. */
+  languages: Record<string, IssueLanguage>;
+}
+
 export interface EngagementDeps {
   slack: SlackPort;
   llm: LlmClient;
@@ -33,6 +51,7 @@ export interface EngagementDeps {
   botId: string;
   /** Our bot's user ID (from `auth.test`), used to recognise mentions. */
   botUserId: string;
+  repos: RepoSettings;
 }
 
 export interface MentionEvent {
@@ -53,20 +72,36 @@ export interface MessageEvent {
   botId?: string;
 }
 
+/** A click on a draft's button: where the draft message is and who clicked. */
+export interface DraftClick {
+  channel: string;
+  messageTs: string;
+  user: string;
+}
+
 /**
  * Decides which Slack events the bot answers, and answers them by running the skill over the
  * whole thread. Stateless apart from caches: every turn rebuilds the conversation from Slack.
  *
  * A thread is engaged once the bot has posted in it. Engaged threads are cached in memory;
- * on a miss (e.g. after a restart) the turn's own read of the thread decides.
+ * on a miss (e.g. after a restart) the turn's own read of the thread decides. A thread whose
+ * draft was filed or cancelled is closed: the bot no longer answers in it.
  */
 export function createEngagement(deps: EngagementDeps) {
-  const { slack, llm, skill, log, botId, botUserId } = deps;
+  const { slack, llm, skill, log, botId, botUserId, repos } = deps;
   const engaged = new Set<string>();
   const enqueue = createKeyedQueue();
   const key = (channel: string, threadTs: string) => `${channel}:${threadTs}`;
 
-  /** Reads the thread, asks Claude for the next reply, and posts it. */
+  const draftsIn = (thread: ThreadMessage[]) =>
+    thread.flatMap((m) => {
+      const state = m.botId === botId ? readDraftState(m.metadata) : undefined;
+      return state ? [state] : [];
+    });
+  const isClosed = (thread: ThreadMessage[]) =>
+    draftsIn(thread).some((d) => d.status === "filed" || d.status === "cancelled");
+
+  /** Reads the thread, asks Claude for the next reply or a draft, and posts it. */
   async function takeTurn(
     channel: string,
     threadTs: string,
@@ -74,6 +109,7 @@ export function createEngagement(deps: EngagementDeps) {
     thread: ThreadMessage[],
   ): Promise<void> {
     const threadId = key(channel, threadTs);
+    if (isClosed(thread)) return;
     const messages = toConversation(withTrigger(thread, trigger), {
       botId,
       botUserId,
@@ -81,7 +117,9 @@ export function createEngagement(deps: EngagementDeps) {
     });
     // An earlier turn already answered everything (e.g. two quick messages, one reply).
     // Sending a conversation that ends with the assistant would also be a prefill, which the model rejects.
-    if (messages.at(-1)?.role !== "user") return;
+    const last = messages.at(-1);
+    if (last?.role !== "user") return;
+    const forced = typeof last.content === "string" && asksForDraft(last.content);
 
     const started = performance.now();
     const logTurn = (outcome: string, usage: Usage, toolCalls: string[]) =>
@@ -105,8 +143,10 @@ export function createEngagement(deps: EngagementDeps) {
         client: llm,
         model: skill.model,
         effort: skill.effort,
-        system: skill.systemPrompt,
+        system: `${skill.systemPrompt}\n${repoContext(repos, channel)}`,
         messages,
+        finishTool: proposeDraftTool,
+        ...(forced ? { repromptToFinish: repromptToDraft } : {}),
       });
     } catch (error) {
       // Usage of a failed loop is unknown here; the error itself is logged by inThread.
@@ -115,6 +155,20 @@ export function createEngagement(deps: EngagementDeps) {
     }
     logTurn(result.outcome, result.usage, result.toolCalls);
 
+    if (result.outcome === "finish") {
+      const draft = parseDraftInput(result.input);
+      const repo = repos.channelDefaults[channel] ?? (draft.repo || undefined);
+      const message = draftMessage({
+        draft,
+        repo,
+        language: (repo && repos.languages[repo]) || "es",
+        origin: await slack.permalink(channel, threadTs),
+        version: draftsIn(thread).length + 1,
+      });
+      await slack.postInThread({ channel, threadTs, ...message });
+      engaged.add(threadId);
+      return;
+    }
     if (result.outcome !== "reply") throw new Error(`model turn ended with ${result.outcome}`);
     if (result.text === "") throw new Error("model returned an empty reply");
     await slack.postInThread({ channel, threadTs, text: result.text });
@@ -161,7 +215,55 @@ export function createEngagement(deps: EngagementDeps) {
         await takeTurn(channel, threadTs, event, thread);
       });
     },
+
+    /** Cancelar: closes the draft and the thread. Click payloads carry no metadata, so re-fetch. */
+    async onCancel(click: DraftClick): Promise<void> {
+      const found = await slack.readMessage(click.channel, click.messageTs);
+      if (!found || found.botId !== botId || !found.threadTs) return;
+      const { threadTs } = found;
+      return inThread(click.channel, threadTs, async () => {
+        // Re-read inside the queue: an earlier click may have closed it meanwhile.
+        const message = await slack.readMessage(click.channel, click.messageTs);
+        const state = message && readDraftState(message.metadata);
+        if (!message || state?.status !== "draft") return;
+        const cancelled: DraftState = { ...state, status: "cancelled" };
+        await slack.updateMessage({
+          channel: click.channel,
+          ts: click.messageTs,
+          // Written back exactly as Slack returned it, still escaped.
+          text: message.text,
+          blocks: closedDraftBlocks(
+            cancelled,
+            unescapeSlack(message.text),
+            strings.cancelledNote(click.user),
+          ),
+          metadata: { event_type: message.metadata?.eventType ?? "", event_payload: cancelled },
+        });
+        await slack.postInThread({
+          channel: click.channel,
+          threadTs,
+          text: strings.cancelledReply,
+        });
+      });
+    },
   };
+}
+
+const languageNames: Record<IssueLanguage, string> = { es: "Spanish", en: "English" };
+
+/** Tells the model where the issue goes and which language to write it in. Stable per channel. */
+function repoContext(repos: RepoSettings, channel: string): string {
+  const repo = repos.channelDefaults[channel];
+  if (!repo) {
+    return `# Target repository\n\nThis conversation has no default repo. Ask which repo the issue is for, or infer it from the conversation, and put it in the draft as owner/name. Write the issue in Spanish unless the user says that repo's issues are in English.`;
+  }
+  const language = languageNames[repos.languages[repo] ?? "es"];
+  return `# Target repository\n\nThe issue goes to ${repo}. Write the issue (every field of the draft) in ${language}, whatever language the conversation is in.`;
+}
+
+/** Undoes Slack's escaping of `&`, `<` and `>` in message text. */
+function unescapeSlack(text: string): string {
+  return text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 }
 
 /** Slack may not return a just-posted message yet; make sure the one we are answering is there. */

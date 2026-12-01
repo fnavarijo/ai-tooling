@@ -1,0 +1,234 @@
+import type { ToolDefinition } from "@ai-tooling/llm";
+import type { types } from "@slack/bolt";
+import { z } from "zod";
+import type { MessageMetadata } from "./slack-port.js";
+import { strings } from "./strings.js";
+
+/** Slack `event_type` of the draft message's metadata. Letters, digits and `_` only, or Slack drops it. */
+export const DRAFT_EVENT_TYPE = "requirements_draft";
+
+export const DRAFT_ACTIONS = {
+  create: "draft_create",
+  revise: "draft_revise",
+  cancel: "draft_cancel",
+} as const;
+
+export type IssueLanguage = "es" | "en";
+
+const draftInputSchema = z.object({
+  title: z.string().min(1),
+  repo: z.string(),
+  context: z.string(),
+  requirements: z.array(z.string()),
+  acceptance_criteria: z.array(z.string()),
+  out_of_scope: z.array(z.string()),
+  decisions: z.array(z.object({ decision: z.string(), reason: z.string() })),
+  open_questions: z.array(z.string()),
+});
+
+/** What the model proposes through `propose_draft`. */
+export type DraftInput = z.infer<typeof draftInputSchema>;
+
+/** Validates the tool input. `strict` guarantees the shape on the API side; this guards the code. */
+export function parseDraftInput(input: unknown): DraftInput {
+  return draftInputSchema.parse(input);
+}
+
+const stringList = (description: string) => ({
+  type: "array",
+  description,
+  items: { type: "string" },
+});
+
+/** The tool the model calls to hand over the issue draft. It ends the turn; it never files anything. */
+export const proposeDraftTool: ToolDefinition = {
+  name: "propose_draft",
+  description:
+    'Submit the issue draft for the people in the thread to review. Call it when no open decision remains, or when the user asks for the ticket (e.g. "genera el ticket"); then put every unresolved point in open_questions. Never write the draft as a text reply. Write every field in the issue language given in the instructions.',
+  strict: true,
+  input_schema: {
+    type: "object",
+    additionalProperties: false,
+    required: [
+      "title",
+      "repo",
+      "context",
+      "requirements",
+      "acceptance_criteria",
+      "out_of_scope",
+      "decisions",
+      "open_questions",
+    ],
+    properties: {
+      title: { type: "string", description: "Short imperative issue title." },
+      repo: {
+        type: "string",
+        description: "Target repo as owner/name, or an empty string if it is not known.",
+      },
+      context: {
+        type: "string",
+        description:
+          "Why this is needed and who is affected. Self-contained: no references to the Slack thread.",
+      },
+      requirements: stringList("What must be true when this is done, one item each."),
+      acceptance_criteria: stringList("Testable, observable checks, one item each."),
+      out_of_scope: stringList("What this issue explicitly does not cover."),
+      decisions: {
+        type: "array",
+        description: "Decisions reached in the conversation, each with its reason.",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["decision", "reason"],
+          properties: { decision: { type: "string" }, reason: { type: "string" } },
+        },
+      },
+      open_questions: stringList(
+        "Decisions still open. Empty unless the user asked for the ticket before the questions ran out.",
+      ),
+    },
+  },
+};
+
+const headings = {
+  es: {
+    context: "Contexto / Problema",
+    requirements: "Requisitos",
+    acceptance: "Criterios de aceptación",
+    outOfScope: "Fuera de alcance",
+    decisions: "Decisiones tomadas",
+    openQuestions: "Preguntas abiertas",
+    origin: "Origen",
+  },
+  en: {
+    context: "Context / Problem",
+    requirements: "Requirements",
+    acceptance: "Acceptance criteria",
+    outOfScope: "Out of scope",
+    decisions: "Decisions made",
+    openQuestions: "Open questions",
+    origin: "Source",
+  },
+} as const;
+
+/** Renders the issue body in the fixed template (see spec, "The issue"). */
+function renderBody(draft: DraftInput, language: IssueLanguage, origin: string): string {
+  const h = headings[language];
+  const list = (items: string[], prefix = "- ") =>
+    items.map((item) => `${prefix}${item}`).join("\n");
+  const sections = [
+    `## ${h.context}\n${draft.context}`,
+    `## ${h.requirements}\n${list(draft.requirements)}`,
+    `## ${h.acceptance}\n${list(draft.acceptance_criteria, "- [ ] ")}`,
+    `## ${h.outOfScope}\n${list(draft.out_of_scope)}`,
+    `## ${h.decisions}\n${list(draft.decisions.map((d) => `${d.decision}: ${d.reason}`))}`,
+  ];
+  if (draft.open_questions.length > 0) {
+    sections.push(`## ${h.openQuestions}\n${list(draft.open_questions)}`);
+  }
+  return `${sections.join("\n\n")}\n\n---\n${h.origin}: ${origin}`;
+}
+
+export type DraftStatus = "draft" | "filed" | "cancelled";
+
+/** The flat draft state kept in the draft message's metadata. */
+// A type alias rather than an interface, so it fits Slack's flat metadata payload type.
+export type DraftState = {
+  status: DraftStatus;
+  /** `owner/name`, or "" while unknown. */
+  repo: string;
+  language: IssueLanguage;
+  title: string;
+  version: number;
+};
+
+export interface DraftMessage {
+  /** The raw issue body in markdown: the source of truth for the body. */
+  text: string;
+  blocks: types.KnownBlock[];
+  metadata: { event_type: typeof DRAFT_EVENT_TYPE; event_payload: DraftState };
+}
+
+/** Builds the draft message: body in `text`, flat state in metadata, preview and buttons in blocks. */
+export function draftMessage(params: {
+  draft: DraftInput;
+  repo: string | undefined;
+  language: IssueLanguage;
+  origin: string;
+  version: number;
+}): DraftMessage {
+  const { draft, repo, language, origin, version } = params;
+  const text = renderBody(draft, language, origin);
+  const state: DraftState = {
+    status: "draft",
+    repo: repo ?? "",
+    language,
+    title: draft.title,
+    version,
+  };
+  return {
+    text,
+    blocks: [...previewBlocks(state, text), actionsBlock(version)],
+    metadata: { event_type: DRAFT_EVENT_TYPE, event_payload: state },
+  };
+}
+
+/** The preview without buttons, with a closing note, for a draft that is no longer open. */
+export function closedDraftBlocks(
+  state: DraftState,
+  text: string,
+  note: string,
+): types.KnownBlock[] {
+  return [
+    ...previewBlocks(state, text),
+    { type: "context", elements: [{ type: "mrkdwn", text: note }] },
+  ];
+}
+
+function previewBlocks(state: DraftState, text: string): types.KnownBlock[] {
+  const repo = state.repo ? `\`${state.repo}\`` : `_${strings.repoUnknown}_`;
+  return [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `*${strings.draftHeading}:* ${state.title}\n*${strings.repoLabel}:* ${repo}`,
+      },
+    },
+    { type: "markdown", text },
+  ];
+}
+
+function actionsBlock(version: number): types.KnownBlock {
+  const button = (actionId: string, label: string, style?: "primary" | "danger") => ({
+    type: "button" as const,
+    action_id: actionId,
+    text: { type: "plain_text" as const, text: label },
+    value: String(version),
+    ...(style ? { style } : {}),
+  });
+  return {
+    type: "actions",
+    block_id: "draft_actions",
+    elements: [
+      button(DRAFT_ACTIONS.create, strings.createButton, "primary"),
+      button(DRAFT_ACTIONS.revise, strings.reviseButton),
+      button(DRAFT_ACTIONS.cancel, strings.cancelButton, "danger"),
+    ],
+  };
+}
+
+const draftStateSchema = z.object({
+  status: z.enum(["draft", "filed", "cancelled"]),
+  repo: z.string(),
+  language: z.enum(["es", "en"]),
+  title: z.string(),
+  version: z.number(),
+});
+
+/** Reads draft state from a message's metadata; undefined if the message is not a draft. */
+export function readDraftState(metadata: MessageMetadata | undefined): DraftState | undefined {
+  if (metadata?.eventType !== DRAFT_EVENT_TYPE) return undefined;
+  const parsed = draftStateSchema.safeParse(metadata.payload);
+  return parsed.success ? parsed.data : undefined;
+}

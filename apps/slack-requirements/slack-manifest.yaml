@@ -1,4 +1,4 @@
-# Slack app manifest for the features implemented so far (mentions and thread replies over Socket Mode).
+# Slack app manifest for the features implemented so far (mentions, thread replies and draft buttons over Socket Mode).
 # Create the app from this manifest, then add an app-level token with `connections:write` (SLACK_APP_TOKEN)
 # and install it to get the bot token (SLACK_BOT_TOKEN). Invite the bot to a channel to use it there.
 display_information:
@@ -20,4 +20,6 @@ settings:
       - app_mention
       - message.channels
       - message.groups
+  interactivity:
+    is_enabled: true
   socket_mode_enabled: true

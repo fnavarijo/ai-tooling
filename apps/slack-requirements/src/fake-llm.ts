@@ -24,6 +24,15 @@ export class FakeLlm implements LlmClient {
     );
   }
 
+  /** Scripts the next response as a call to `tool` with this input. */
+  callToolNext(tool: string, input: unknown): void {
+    const response = fakeResponse("", "tool_use", 100, 20);
+    response.content = [
+      { type: "tool_use", id: `toolu_${tool}`, name: tool, input },
+    ] as unknown as LlmResponse["content"];
+    this.scripted.push(response);
+  }
+
   /** Scripts the next call to throw. */
   failNext(error: Error): void {
     this.scripted.push(error);

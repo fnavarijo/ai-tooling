@@ -1,4 +1,5 @@
 import type { Effort } from "@ai-tooling/llm";
+import type { IssueLanguage } from "./draft.js";
 
 /** Non-secret settings, committed (see spec, "Configuration"). Secrets live in env.ts. */
 export const config = {
@@ -8,4 +9,8 @@ export const config = {
   skills: {
     grilling: { model: "claude-opus-5-5", effort: "high" },
   } satisfies Record<string, { model: string; effort: Effort }>,
+  /** Slack channel ID → default target repo (`owner/name`), e.g. `C0123456789: "acme/foody"`. */
+  channelRepos: {} satisfies Record<string, string> as Record<string, string>,
+  /** Target repo → issue language. Repos not listed get Spanish issues. */
+  repoLanguages: {} satisfies Record<string, IssueLanguage> as Record<string, IssueLanguage>,
 } as const;

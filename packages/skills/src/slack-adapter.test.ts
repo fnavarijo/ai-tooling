@@ -41,4 +41,13 @@ describe("wrapForSlack", () => {
       "search_issues, read_file",
     );
   });
+
+  it("makes the draft tool, not a text summary, the way a conversation ends", () => {
+    const withDraft = wrapForSlack(skill, { draftTool: "propose_draft" });
+    expect(withDraft).toMatch(/call `propose_draft` instead of/i);
+    expect(withDraft).toMatch(/genera el ticket/);
+    expect(withDraft).toMatch(/open_questions/);
+    expect(withDraft).not.toMatch(/look up facts: propose_draft/);
+    expect(prompt).not.toMatch(/propose_draft/);
+  });
 });

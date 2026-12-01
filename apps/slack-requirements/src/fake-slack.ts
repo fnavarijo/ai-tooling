@@ -1,28 +1,55 @@
-import type { SlackPort, ThreadMessage } from "./slack-port.js";
+import type { types } from "@slack/bolt";
+import type { OutgoingMessage, SlackPort, ThreadMessage } from "./slack-port.js";
 
 export interface PostedMessage {
   channel: string;
   threadTs: string;
   text: string;
+  blocks?: types.KnownBlock[];
+  metadata?: OutgoingMessage["metadata"];
 }
 
-/** In-memory SlackPort for tests. Threads are keyed by `channel:threadTs`. */
+export interface UpdatedMessage extends OutgoingMessage {
+  ts: string;
+  blocks: types.KnownBlock[];
+}
+
+/**
+ * In-memory SlackPort for tests. Threads are keyed by `channel:threadTs`. Posted messages keep
+ * their metadata and read back the way Slack returns them with `include_all_metadata`.
+ */
 export class FakeSlack implements SlackPort {
   readonly posted: PostedMessage[] = [];
+  readonly updated: UpdatedMessage[] = [];
   readonly threadReads: string[] = [];
   private readonly threads = new Map<string, ThreadMessage[]>();
+  private readonly blocksByTs = new Map<string, types.KnownBlock[]>();
   private nextTs = 1;
 
   constructor(private readonly botId: string) {}
 
   /** Seeds a message into a thread, as if it already existed in Slack. */
   seed(channel: string, threadTs: string, message: ThreadMessage): void {
-    this.thread(channel, threadTs).push(message);
+    this.thread(channel, threadTs).push({ ...message, threadTs });
   }
 
   async readThread(channel: string, threadTs: string): Promise<ThreadMessage[]> {
     this.threadReads.push(`${channel}:${threadTs}`);
-    return [...this.thread(channel, threadTs)];
+    return structuredClone(this.thread(channel, threadTs));
+  }
+
+  async readMessage(channel: string, ts: string): Promise<ThreadMessage | undefined> {
+    for (const [key, messages] of this.threads) {
+      if (!key.startsWith(`${channel}:`)) continue;
+      const found = messages.find((m) => m.ts === ts);
+      if (found) return structuredClone(found);
+    }
+    return undefined;
+  }
+
+  /** The blocks a message currently shows. */
+  blocksOf(ts: string): types.KnownBlock[] | undefined {
+    return this.blocksByTs.get(ts);
   }
 
   private readonly gates: Promise<void>[] = [];
@@ -46,8 +73,33 @@ export class FakeSlack implements SlackPort {
     }
     const ts = `9000.${String(this.nextTs++).padStart(6, "0")}`;
     this.posted.push(msg);
-    this.thread(msg.channel, msg.threadTs).push({ ts, botId: this.botId, text: msg.text });
+    this.thread(msg.channel, msg.threadTs).push({
+      ts,
+      threadTs: msg.threadTs,
+      botId: this.botId,
+      text: msg.text,
+      ...(msg.metadata ? { metadata: readBack(msg.metadata) } : {}),
+    });
+    if (msg.blocks) this.blocksByTs.set(ts, msg.blocks);
     return { ts };
+  }
+
+  async updateMessage(msg: UpdatedMessage): Promise<void> {
+    this.updated.push(msg);
+    for (const [key, messages] of this.threads) {
+      if (!key.startsWith(`${msg.channel}:`)) continue;
+      const found = messages.find((m) => m.ts === msg.ts);
+      if (!found) continue;
+      found.text = msg.text;
+      if (msg.metadata) found.metadata = readBack(msg.metadata);
+      this.blocksByTs.set(msg.ts, msg.blocks);
+      return;
+    }
+    throw new Error(`message_not_found: ${msg.ts}`);
+  }
+
+  async permalink(channel: string, ts: string): Promise<string> {
+    return `https://example.slack.com/archives/${channel}/p${ts.replace(".", "")}`;
   }
 
   private thread(channel: string, threadTs: string): ThreadMessage[] {
@@ -59,4 +111,8 @@ export class FakeSlack implements SlackPort {
     }
     return messages;
   }
+}
+
+function readBack(metadata: NonNullable<OutgoingMessage["metadata"]>) {
+  return { eventType: metadata.event_type, payload: { ...metadata.event_payload } };
 }
