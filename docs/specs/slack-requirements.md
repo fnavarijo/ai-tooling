@@ -1,0 +1,195 @@
+# Spec: `slack-requirements`
+
+A Slack bot that grills a user about a requirement, in a thread, until the requirement is unambiguous, then files it as a single GitHub issue an implementer (human or AI coding agent) can act on without reading the conversation.
+
+Status: agreed design, v1. Not yet implemented.
+
+## Goals
+
+- Turn a vague request in Slack into one self-contained GitHub issue.
+- Ask the questions a senior engineer would ask before building, one round at a time, until no open decision remains.
+- Look up facts (existing code, existing issues) itself instead of asking the user.
+- File nothing without explicit human approval.
+
+## Non-goals (v1)
+
+- Breaking work into multiple issues or sub-issues. One conversation → one issue.
+- Assigning issues, setting milestones, or managing projects.
+- Multi-workspace distribution or Slack Marketplace listing.
+- Cross-thread memory, analytics, or a database.
+- Respecting each repo's own `.github/ISSUE_TEMPLATE`.
+- Prompt evals (first follow-up after v1, see [Testing](#testing)).
+
+## Users and language
+
+- Primary users are Spanish speakers in a single Slack workspace.
+- The bot converses in Spanish by default and mirrors the user's language if they write in another one.
+- Fixed UI strings (buttons, confirmations, errors) are Spanish only, kept in one strings module. No i18n framework.
+- Skill and system prompts are written in English and instruct the model to respond in the user's language.
+- Any workspace member can use the bot: in channels it has been invited to, and in DMs. No user allowlist.
+
+## Conversation flow
+
+1. **Start.** A user mentions the bot in a channel, DMs it, or runs `/requirements <text>`. The bot replies in a thread (in a DM, the DM conversation is the thread).
+2. **Engage.** From then on the bot replies to every message in that thread without needing a new mention.
+3. **Grill.** The bot runs the `grilling` skill through the Slack adapter: it asks rounds of numbered questions, each with a recommended answer, and the user answers. Between rounds it may call read-only tools to settle facts itself.
+4. **Draft.** When no open questions remain, the bot posts a draft preview. A user can force the draft early with a phrase like "genera el ticket"; unresolved points then go under *Preguntas abiertas*.
+5. **Approve.** The draft message carries three buttons:
+   - **Crear**: files the issue. Anyone in the thread may click it.
+   - **Revisar**: the bot asks what to change; the user answers in the thread; the bot re-posts an updated draft.
+   - **Cancelar**: the bot acknowledges and stops engaging in the thread.
+6. **File.** On *Crear*, the bot creates the issue and replies in the thread with its link. The draft message is updated to show it was filed, and its buttons are removed.
+
+Messages arriving in the same thread are processed sequentially, in order. A thread with a filed or cancelled draft is closed; a new mention starts a new thread.
+
+## Target repository
+
+- **Allowlist:** the set of repos the GitHub App is installed on. The bot never targets a repo outside that set.
+- **Channel default:** `config.ts` maps Slack channel IDs to a default repo (e.g. `#proj-foody` → `owner/foody`).
+- **Inference:** if the conversation is clearly about a different allowlisted repo, the bot switches to it.
+- **DMs:** no default; the bot asks for the repo or infers it from the conversation.
+- **Visibility:** the chosen repo is always shown in the draft and can be changed via *Revisar* before filing.
+
+## The issue
+
+### Language
+
+Per repo, configured in `config.ts`. Default: Spanish. Section headings follow the issue language.
+
+### Template
+
+Every issue uses this fixed structure (shown in Spanish; English equivalents used for English repos):
+
+```markdown
+## Contexto / Problema
+Why this is needed. Who is affected.
+
+## Requisitos
+What must be true when this is done.
+
+## Criterios de aceptación
+- [ ] Testable, observable checks.
+
+## Fuera de alcance
+What this issue explicitly does not cover.
+
+## Decisiones tomadas
+Decisions reached during grilling, each with its reason.
+
+## Preguntas abiertas
+Only present if the draft was forced early.
+
+---
+Origen: <link to Slack thread>
+```
+
+### Writing standard
+
+The issue is written for an AI coding agent, which also makes it clear for humans:
+
+- Self-contained: no references that only make sense with the Slack thread open.
+- Acceptance criteria are testable.
+- Scope boundaries are explicit.
+
+### Metadata
+
+- Label: `requirements` (created in the repo if missing).
+- No assignee, no milestone.
+
+## Tools available to the model
+
+All tools act on the target repo through the GitHub App installation.
+
+| Tool | Access | Purpose |
+|---|---|---|
+| `search_issues` | read | Find duplicate or related issues and mention them. |
+| `read_file` | read | Read README, docs, or code to settle facts. |
+| `search_code` | read | Locate relevant code and conventions. |
+| `create_issue` | write | Only invoked by the *Crear* button handler, never by the model directly. |
+
+The model proposes the draft; the button handler performs the write. The model has no path to GitHub writes.
+
+## State
+
+Stateless in v1. The Slack thread is the source of truth.
+
+- Each turn the bot reads the thread with `conversations.replies` and sends it to Claude.
+- The current draft (repo, title, body, language) lives in the draft message's Slack message metadata; button handlers read it from there.
+- Long threads: when the history exceeds the context budget, drop the oldest messages first, always keeping the opening message and the latest draft.
+
+## Skills
+
+Skills live in `packages/skills/`:
+
+- `own/<name>/SKILL.md`: skills we write, in standard Agent Skills format so Claude Code can use them too.
+- `vendor/<name>/`: third-party skills, copied in at a pinned commit.
+- `skills.json`: manifest of vendored skills (source repo, path, commit SHA). `pnpm skills:sync` refreshes `vendor/` from it.
+
+At runtime a skill is loaded from the repo (never from `~/.claude`) as `SKILL.md` plus its referenced files, then wrapped by a **Slack adapter** prompt that:
+
+- Replaces Claude Code affordances (sub-agents, filesystem, shell) with the tools listed above.
+- Sets Slack formatting (mrkdwn, short rounds that fit a message).
+- Sets the response language rule.
+- Defines the draft output contract (structured tool call that produces the draft).
+
+v1 uses one skill: `grilling`, adapted from mattpocock's grilling skill.
+
+## LLM
+
+- Anthropic Messages API with a thin tool loop in a shared package.
+- Default model: `claude-opus-5-5` for grilling and drafting.
+- Model is configurable per skill in `config.ts`.
+
+## Runtime and hosting
+
+- Bolt for JavaScript in **Socket Mode**: the app opens an outbound WebSocket to Slack, so no public URL is needed and there is no 3-second ack constraint to work around.
+- One long-running Node 24 process.
+- Local: `pnpm dev`.
+- Production: a single always-on container on Railway, built from `apps/slack-requirements/Dockerfile`.
+
+## Configuration
+
+Secrets, from `.env` locally (git-ignored) and Railway variables in production, validated at startup with zod; the process exits on invalid config:
+
+| Variable | Purpose |
+|---|---|
+| `SLACK_BOT_TOKEN` | Bot token (`xoxb-`) |
+| `SLACK_APP_TOKEN` | App-level token for Socket Mode (`xapp-`) |
+| `ANTHROPIC_API_KEY` | Claude API |
+| `GITHUB_APP_ID` | GitHub App ID |
+| `GITHUB_APP_PRIVATE_KEY` | GitHub App private key (PEM) |
+
+Non-secret config in a committed `config.ts`:
+
+- Channel ID → default repo.
+- Repo → issue language.
+- Skill → model.
+
+## Errors and observability
+
+- Structured logs with pino, one line per turn: thread ID, skill, model, input/output tokens, latency, tool calls.
+- Errors surface to users only as a short Spanish message in the thread ("Algo falló, intenta de nuevo."); details go to logs.
+
+## Testing
+
+- Unit tests with Vitest. Slack, GitHub and Anthropic clients sit behind interfaces with fakes for tests.
+- Follow-up after v1: an eval set of scripted conversations replayed against the real model and graded by an LLM judge (e.g. "asked about scope before drafting", "draft has testable acceptance criteria").
+
+## Package layout
+
+```
+apps/
+  slack-requirements/     Bolt app, Dockerfile, config.ts
+packages/
+  skills/                 own/, vendor/, skills.json, loader
+  llm/                    Anthropic client + tool loop
+  github/                 GitHub App client + read/write tools
+```
+
+## Build order
+
+1. Monorepo skeleton: pnpm workspaces, Turborepo, TypeScript, Biome, Vitest, CI.
+2. `packages/skills`: loader, `grilling` skill, Slack adapter, sync script.
+3. `packages/llm` and `packages/github`.
+4. `apps/slack-requirements`: thread engagement → grilling → draft → approval → filing.
+5. Deploy to Railway.
