@@ -1,5 +1,5 @@
 import type Anthropic from "@anthropic-ai/sdk";
-import type { LlmClient } from "./llm-client.js";
+import type { LlmClient, ToolDefinition } from "./llm-client.js";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -17,6 +17,7 @@ export interface Usage {
 
 export type ToolLoopResult =
   | { outcome: "reply"; text: string; usage: Usage; toolCalls: string[] }
+  | { outcome: "finish"; input: unknown; usage: Usage; toolCalls: string[] }
   | { outcome: "refusal" | "max_tokens" | "max_iterations"; usage: Usage; toolCalls: string[] };
 
 export interface ToolLoopOptions {
@@ -27,6 +28,16 @@ export interface ToolLoopOptions {
   system: string;
   messages: Anthropic.MessageParam[];
   tools?: Tool[];
+  /**
+   * A tool that ends the loop: when the model calls it, the loop returns its input instead of
+   * running it. Offered with `tool_choice: auto`, since this model rejects forced tool choice.
+   */
+  finishTool?: ToolDefinition;
+  /**
+   * When set and the model replies in text instead of calling `finishTool`, this is sent back
+   * as a user turn, once, to ask it to finish.
+   */
+  repromptToFinish?: string;
   maxIterations?: number;
   maxTokens?: number;
 }
@@ -40,7 +51,12 @@ export interface ToolLoopOptions {
 export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopResult> {
   const { client, model, effort, system, tools = [], maxIterations = 8 } = options;
   const byName = new Map(tools.map((tool) => [tool.definition.name, tool]));
-  const definitions = tools.map((tool) => tool.definition);
+  const { finishTool } = options;
+  const definitions = [
+    ...tools.map((tool) => tool.definition),
+    ...(finishTool ? [finishTool] : []),
+  ];
+  let reprompted = false;
   const messages = [...options.messages];
   const usage: Usage = { inputTokens: 0, outputTokens: 0 };
   const toolCalls: string[] = [];
@@ -53,7 +69,9 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
       output_config: { effort },
       // Caches the stable prefix (system + tools) across turns.
       cache_control: { type: "ephemeral" },
-      ...(definitions.length > 0 ? { tools: definitions } : {}),
+      ...(definitions.length > 0
+        ? { tools: definitions, tool_choice: { type: "auto" as const } }
+        : {}),
       messages,
     });
     usage.inputTokens +=
@@ -64,6 +82,24 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
 
     if (response.stop_reason === "refusal") return { outcome: "refusal", usage, toolCalls };
     if (response.stop_reason === "max_tokens") return { outcome: "max_tokens", usage, toolCalls };
+
+    const finish = finishTool
+      ? response.content.find(
+          (block): block is Anthropic.ToolUseBlock =>
+            block.type === "tool_use" && block.name === finishTool.name,
+        )
+      : undefined;
+    if (finish) {
+      toolCalls.push(finish.name);
+      return { outcome: "finish", input: finish.input, usage, toolCalls };
+    }
+
+    if (response.stop_reason !== "tool_use" && options.repromptToFinish && !reprompted) {
+      reprompted = true;
+      messages.push({ role: "assistant", content: response.content });
+      messages.push({ role: "user", content: options.repromptToFinish });
+      continue;
+    }
 
     if (response.stop_reason !== "tool_use") {
       const text = response.content

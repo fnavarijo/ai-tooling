@@ -1,8 +1,9 @@
 import { createAnthropicClient } from "@ai-tooling/llm";
 import { loadSkill, wrapForSlack } from "@ai-tooling/skills";
-import { App, LogLevel } from "@slack/bolt";
+import { App, type BlockAction, LogLevel } from "@slack/bolt";
 import type { Logger } from "pino";
 import { config } from "./config.js";
+import { DRAFT_ACTIONS, proposeDraftTool } from "./draft.js";
 import { createEngagement } from "./engagement.js";
 import type { Env } from "./env.js";
 import { createSlackWebAdapter } from "./slack-web-adapter.js";
@@ -24,10 +25,34 @@ export async function createBoltApp(env: Env, logger: Logger): Promise<App> {
   const engagement = createEngagement({
     slack: createSlackWebAdapter(app.client),
     llm: createAnthropicClient(env.ANTHROPIC_API_KEY),
-    skill: { name: skillName, systemPrompt: wrapForSlack(skill), ...config.skills[skillName] },
+    skill: {
+      name: skillName,
+      systemPrompt: wrapForSlack(skill, { draftTool: proposeDraftTool.name }),
+      ...config.skills[skillName],
+    },
     log: logger,
     botId: auth.bot_id,
     botUserId: auth.user_id,
+    repos: { channelDefaults: config.channelRepos, languages: config.repoLanguages },
+  });
+
+  // Buttons must be acked within 3 seconds even in Socket Mode; the slow work comes after.
+  app.action(DRAFT_ACTIONS.cancel, async ({ ack, body }) => {
+    await ack();
+    const click = body as BlockAction;
+    await engagement.onCancel({
+      channel: click.container.channel_id,
+      messageTs: click.container.message_ts,
+      user: click.user.id,
+    });
+  });
+  // Crear (#5) and Revisar (#6) are shown but not wired yet: ack so Slack shows no error.
+  // Replace these registrations when wiring them.
+  app.action(DRAFT_ACTIONS.create, async ({ ack }) => {
+    await ack();
+  });
+  app.action(DRAFT_ACTIONS.revise, async ({ ack }) => {
+    await ack();
   });
 
   // Events are acked by Bolt before listeners run, so slow work here is fine.

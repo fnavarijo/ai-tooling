@@ -196,4 +196,91 @@ describe("runToolLoop", () => {
       toolCalls: ["lookup", "lookup"],
     });
   });
+
+  describe("with a finish tool", () => {
+    const finish: Anthropic.Tool = {
+      name: "propose_draft",
+      description: "Submit the draft.",
+      strict: true,
+      input_schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["title"],
+        properties: { title: { type: "string" } },
+      },
+    };
+
+    it("ends the loop with the tool's input when the model calls it, without running it", async () => {
+      const client = new ScriptedClient([
+        message(
+          [thinking, text("Aquí va"), toolUse("t1", "propose_draft", { title: "X" })],
+          "tool_use",
+          {
+            input: 50,
+            output: 10,
+          },
+        ),
+      ]);
+
+      const result = await runToolLoop({ ...base, client, finishTool: finish });
+
+      expect(result).toEqual({
+        outcome: "finish",
+        input: { title: "X" },
+        usage: { inputTokens: 50, outputTokens: 10 },
+        toolCalls: ["propose_draft"],
+      });
+      expect(client.requests).toHaveLength(1);
+    });
+
+    it("offers the finish tool with automatic tool choice", async () => {
+      const client = new ScriptedClient([message([text("¿Algo más?")], "end_turn")]);
+
+      await runToolLoop({ ...base, client, finishTool: finish });
+
+      expect(client.requests[0]?.tools).toEqual([finish]);
+      expect(client.requests[0]?.tool_choice).toEqual({ type: "auto" });
+    });
+
+    it("re-prompts once when the model replies in text instead of finishing", async () => {
+      const client = new ScriptedClient([
+        message([thinking, text("Antes, una pregunta")], "end_turn", { input: 10, output: 5 }),
+        message([toolUse("t1", "propose_draft", { title: "X" })], "tool_use", {
+          input: 20,
+          output: 5,
+        }),
+      ]);
+
+      const result = await runToolLoop({
+        ...base,
+        client,
+        finishTool: finish,
+        repromptToFinish: "Call propose_draft now.",
+      });
+
+      expect(result).toMatchObject({ outcome: "finish", input: { title: "X" } });
+      expect(result.usage).toEqual({ inputTokens: 30, outputTokens: 10 });
+      expect(client.requests[1]?.messages.slice(1)).toEqual([
+        { role: "assistant", content: [thinking, text("Antes, una pregunta")] },
+        { role: "user", content: "Call propose_draft now." },
+      ]);
+    });
+
+    it("returns the text reply when the model still does not finish after the re-prompt", async () => {
+      const client = new ScriptedClient([
+        message([text("Una pregunta")], "end_turn"),
+        message([text("Otra pregunta")], "end_turn"),
+      ]);
+
+      const result = await runToolLoop({
+        ...base,
+        client,
+        finishTool: finish,
+        repromptToFinish: "Call propose_draft now.",
+      });
+
+      expect(result).toMatchObject({ outcome: "reply", text: "Otra pregunta" });
+      expect(client.requests).toHaveLength(2);
+    });
+  });
 });

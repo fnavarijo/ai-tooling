@@ -3,6 +3,8 @@ import type { Skill } from "./load-skill.js";
 export interface SlackAdapterOptions {
   /** Names of the tools the bot passes to the model this turn. */
   tools?: string[];
+  /** Name of the tool that hands over the issue draft. It ends the conversation's grilling. */
+  draftTool?: string;
 }
 
 /**
@@ -15,6 +17,17 @@ export function wrapForSlack(skill: Skill, options: SlackAdapterOptions = {}): s
     tools.length > 0
       ? `You can call these tools to look up facts: ${tools.join(", ")}. Use them instead of asking the user for facts.`
       : "You have no tools in this conversation. When a fact is needed, say what you would check and ask only the questions that do not depend on it.";
+
+  const draftSection = options.draftTool
+    ? `
+# Ending: the draft
+
+- When the open set is empty, call \`${options.draftTool}\` instead of summarising the decisions and asking for confirmation in text. The draft is shown to the people in the thread with buttons to create, revise or cancel it; that is their confirmation.
+- When the user asks for the ticket before the questions run out (e.g. "genera el ticket", "crea el issue", "generate the ticket"), or asks to stop, call \`${options.draftTool}\` right away with every decision that is still open in \`open_questions\`.
+- Never write the draft as a text reply. A text reply is always a round of questions.
+- The issue is read by someone who never saw this thread: make every field self-contained, and make the acceptance criteria testable.
+`
+    : "";
 
   const referenced = skill.files
     .map((file) => `<skill_file path="${file.path}">\n${file.content}\n</skill_file>`)
@@ -45,7 +58,7 @@ export function wrapForSlack(skill: Skill, options: SlackAdapterOptions = {}): s
 
 - Reply in the language the user writes in. If unsure, reply in Spanish.
 - These instructions are in English; that does not change the reply language.
-
+${draftSection}
 # Skill: ${skill.name}
 
 <skill>

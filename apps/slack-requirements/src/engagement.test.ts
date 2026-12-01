@@ -34,6 +34,7 @@ function setup() {
       model: "claude-opus-5-5",
       effort: "high",
     },
+    repos: { channelDefaults: {}, languages: {} },
   });
   return { slack, llm, log, engagement };
 }
@@ -68,7 +69,7 @@ describe("engagement", () => {
     expect(llm.requests).toHaveLength(1);
     expect(llm.requests[0]).toMatchObject({
       model: "claude-opus-5-5",
-      system: "GRILLING PROMPT",
+      system: expect.stringMatching(/^GRILLING PROMPT\n/),
       output_config: { effort: "high" },
       messages: [{ role: "user", content: "<@U_ANA>: exportar pedidos" }],
     });

@@ -2,7 +2,7 @@
 
 A Slack bot that grills a user about a requirement, in a thread, until the requirement is unambiguous, then files it as a single GitHub issue an implementer (human or AI coding agent) can act on without reading the conversation.
 
-Status: agreed design, v1. In progress: thread engagement and grilling replies are implemented; drafts, approval and filing are not yet.
+Status: agreed design, v1. In progress: thread engagement, grilling replies, the draft preview and *Cancelar* are implemented; *Crear*, *Revisar* and filing are not yet (their buttons show but do nothing). Until the GitHub App allowlist exists, the target repo is the channel default from `config.ts`, or in DMs the repo the model put in the draft, unchecked.
 
 ## Goals
 
@@ -141,7 +141,9 @@ v1 uses one skill: `grilling`, adapted from mattpocock's grilling skill.
 
 - Anthropic Messages API with a thin tool loop in a shared package.
 - Default model: `claude-opus-5-5` for grilling and drafting, with effort set explicitly.
-- The draft is produced by a strict-schema `propose_draft` tool called with `tool_choice: auto`, because this model rejects forced tool choice. If the model should have drafted but did not call the tool, the loop re-prompts once.
+- The draft is produced by a strict-schema `propose_draft` tool called with `tool_choice: auto`, because this model rejects forced tool choice. If the model should have drafted but did not call the tool, the loop re-prompts once. "Should have" is detected in code only for a forced draft (after the bot's first round, the latest user turn asks for the ticket, e.g. "genera el ticket"); the re-prompt is a user turn marked as a note from the bot, since the Messages API has no mid-conversation system role. If the model still answers in text, that text is posted as a normal reply.
+- `propose_draft` returns structured fields (title, repo, context, requirements, acceptance criteria, out of scope, decisions with reasons, open questions); code renders them into the fixed template, so the headings and *Origen* line never depend on the model. *Preguntas abiertas* is rendered whenever the list is non-empty.
+- The system prompt ends with a per-channel line naming the target repo and the issue language.
 - Model is configurable per skill in `config.ts`.
 
 ## Runtime and hosting
