@@ -160,6 +160,16 @@ describe("Crear", () => {
     expect(cancelled.github.issues).toHaveLength(0);
   });
 
+  it("does not file a draft a newer one superseded", async () => {
+    const { slack, github, engagement } = draftedThread({ status: "superseded" });
+
+    await engagement.onCreate(click);
+
+    expect(github.issues).toHaveLength(0);
+    expect(slack.updated).toHaveLength(0);
+    expect(slack.posted).toHaveLength(0);
+  });
+
   it("ignores clicks on messages that are not the bot's drafts", async () => {
     const { github, engagement } = draftedThread();
 

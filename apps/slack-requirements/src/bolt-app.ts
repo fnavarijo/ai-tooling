@@ -60,9 +60,14 @@ export async function createBoltApp(env: Env, logger: Logger): Promise<App> {
       user: click.user.id,
     });
   });
-  // Revisar (#6) is shown but not wired yet: ack so Slack shows no error.
-  app.action(DRAFT_ACTIONS.revise, async ({ ack }) => {
+  app.action(DRAFT_ACTIONS.revise, async ({ ack, body }) => {
     await ack();
+    const click = body as BlockAction;
+    await engagement.onRevise({
+      channel: click.container.channel_id,
+      messageTs: click.container.message_ts,
+      user: click.user.id,
+    });
   });
 
   // Events are acked by Bolt before listeners run, so slow work here is fine.

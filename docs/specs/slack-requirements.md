@@ -2,7 +2,7 @@
 
 A Slack bot that grills a user about a requirement, in a thread, until the requirement is unambiguous, then files it as a single GitHub issue an implementer (human or AI coding agent) can act on without reading the conversation.
 
-Status: agreed design, v1. In progress: thread engagement, grilling replies, the draft preview, *Cancelar* and *Crear* (filing) are implemented; *Revisar* is not yet (its button shows but does nothing). Until the GitHub App allowlist exists, the target repo is the channel default from `config.ts`, or in DMs the repo the model put in the draft, unchecked; filing looks up the App's installation for that repo and fails if there is none. *Crear* on a draft without a repo files nothing and asks for one.
+Status: agreed design, v1. In progress: thread engagement, grilling replies, the draft preview, *Revisar*, *Cancelar* and *Crear* (filing) are implemented. Until the GitHub App allowlist exists, the target repo is the channel default from `config.ts`, or in DMs the repo the model put in the draft, unchecked; filing looks up the App's installation for that repo and fails if there is none. *Crear* on a draft without a repo files nothing and asks for one.
 
 ## Goals
 
@@ -36,7 +36,7 @@ Status: agreed design, v1. In progress: thread engagement, grilling replies, the
 4. **Draft.** When no open questions remain, the bot posts a draft preview. A user can force the draft early with a phrase like "genera el ticket"; unresolved points then go under *Preguntas abiertas*.
 5. **Approve.** The draft message carries three buttons:
    - **Crear**: files the issue. Anyone in the thread may click it.
-   - **Revisar**: the bot asks what to change; the user answers in the thread; the bot re-posts an updated draft.
+   - **Revisar**: the bot asks what to change; the user answers in the thread; the bot re-posts an updated draft. The answer forces a draft the way "genera el ticket" does, with a re-prompt to apply the change. Clicking again before the answer does not ask twice.
    - **Cancelar**: the bot acknowledges and stops engaging in the thread.
 6. **File.** On *Crear*, the bot creates the issue and replies in the thread with its link. The draft message is updated to show it was filed, and its buttons are removed.
 
@@ -114,9 +114,12 @@ The model proposes the draft; the button handler performs the write. The model h
 Stateless in v1. The Slack thread is the source of truth.
 
 - Each turn the bot reads the thread with `conversations.replies` (with `include_all_metadata=true`) and sends it to Claude.
-- The current draft is split across the draft message: small flat fields (status `draft`/`filed`/`cancelled`, repo, language, title, version) in Slack message metadata, and the raw markdown body in the message's top-level `text`. Slack documents no metadata size limit, so the body stays out of it.
+- The current draft is split across the draft message: small flat fields (status `draft`/`superseded`/`filed`/`cancelled`, repo, language, title, version) in Slack message metadata, and the raw markdown body in the message's top-level `text`. Slack documents no metadata size limit, so the body stays out of it.
+- Only the newest draft in a thread is current. Posting a draft marks every earlier open one `superseded` and removes its buttons; button handlers act only on a draft whose status is `draft`.
+- A *Revisar* click posts a prompt whose metadata (`event_type` `requirements_revision`) marks the thread as waiting for the change until the next draft.
+- When the thread is sent to Claude, each draft message is shown with its version, status, title and repo above the body, so a revision can keep or change them.
 - Button handlers re-fetch the clicked message by `container.channel_id` + `container.message_ts`, since click payloads are not documented to carry metadata. Status changes are written back with `chat.update`.
-- Long threads: when the history exceeds the context budget, drop the oldest messages first, always keeping the opening message and the latest draft.
+- Long threads: when the history exceeds the context budget, drop the oldest messages first, always keeping the opening message and the latest draft. The budget is a character count (`contextBudgetChars` in `config.ts`), so it is measured without calling the API. The newest message, which the turn answers, is also always kept.
 
 ## Skills
 

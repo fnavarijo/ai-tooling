@@ -267,4 +267,149 @@ describe("drafting", () => {
       expect(slack.posted.filter((p) => p.text === strings.cancelledReply)).toHaveLength(1);
     });
   });
+  describe("Revisar", () => {
+    async function draftedThread() {
+      const ctx = await grillingThread();
+      ctx.llm.callToolNext("propose_draft", draft);
+      await ctx.engagement.onMessage(userSays(ctx.slack, "C1", "100.1", "100.3", "listo"));
+      const draftTs = "9000.000002";
+      expect(ctx.slack.posted.at(-1)?.metadata?.event_type).toBe("requirements_draft");
+      return { ...ctx, draftTs };
+    }
+
+    /** Clicks Revisar on `draftTs`, answers with `change`, and returns the draft posted for it. */
+    async function revise(
+      ctx: Awaited<ReturnType<typeof draftedThread>>,
+      draftTs: string,
+      change: string,
+      ts: string,
+    ) {
+      await ctx.engagement.onRevise({ channel: "C1", messageTs: draftTs, user: "U_LUIS" });
+      await ctx.engagement.onMessage(userSays(ctx.slack, "C1", "100.1", ts, change));
+      return ctx.slack.posted.at(-1);
+    }
+
+    it("asks in Spanish what to change, without calling Claude", async () => {
+      const { slack, llm, engagement, draftTs } = await draftedThread();
+      const calls = llm.requests.length;
+
+      await engagement.onRevise({ channel: "C1", messageTs: draftTs, user: "U_LUIS" });
+
+      expect(slack.posted.at(-1)).toMatchObject({
+        channel: "C1",
+        threadTs: "100.1",
+        text: strings.revisePrompt("U_LUIS"),
+      });
+      expect(strings.revisePrompt("U_LUIS")).toMatch(/qué quieres cambiar/i);
+      expect(llm.requests).toHaveLength(calls);
+    });
+
+    it("turns the next message into an updated draft that shows Claude the current one", async () => {
+      const ctx = await draftedThread();
+      ctx.llm.callToolNext("propose_draft", { ...draft, title: "Exportar pedidos a Excel" });
+
+      const posted = await revise(ctx, ctx.draftTs, "que sea Excel, no CSV", "100.5");
+
+      expect(posted?.metadata?.event_payload).toMatchObject({
+        status: "draft",
+        title: "Exportar pedidos a Excel",
+        version: 2,
+      });
+      const sent = JSON.stringify(ctx.llm.requests.at(-1)?.messages);
+      expect(sent).toContain("Exportar pedidos a CSV");
+      expect(sent).toContain("acme/foody");
+      expect(sent).toContain("que sea Excel, no CSV");
+    });
+
+    it("insists once when Claude answers the change in text instead of drafting", async () => {
+      const ctx = await draftedThread();
+      ctx.llm.replyNext("¿Seguro?");
+      ctx.llm.callToolNext("propose_draft", { ...draft, title: "Exportar pedidos a Excel" });
+      const before = ctx.llm.requests.length;
+
+      const posted = await revise(ctx, ctx.draftTs, "que sea Excel", "100.5");
+
+      expect(ctx.llm.requests).toHaveLength(before + 2);
+      const reprompt = ctx.llm.requests.at(-1)?.messages.at(-1);
+      expect(reprompt?.role).toBe("user");
+      expect(String(reprompt?.content)).toContain("propose_draft");
+      expect(posted?.metadata?.event_payload).toMatchObject({ version: 2 });
+    });
+
+    it("lets Claude change the repo in a DM", async () => {
+      const ctx = setup();
+      await ctx.engagement.onMention(
+        userSays(ctx.slack, "D9", "100.1", "100.1", `<@${BOT_USER_ID}> exportar`),
+      );
+      ctx.llm.callToolNext("propose_draft", { ...draft, repo: "acme/foody" });
+      await ctx.engagement.onMessage(userSays(ctx.slack, "D9", "100.1", "100.3", "listo"));
+      ctx.llm.callToolNext("propose_draft", { ...draft, repo: "acme/docs" });
+
+      await ctx.engagement.onRevise({ channel: "D9", messageTs: "9000.000002", user: "U_ANA" });
+      await ctx.engagement.onMessage(
+        userSays(ctx.slack, "D9", "100.1", "100.5", "es para acme/docs"),
+      );
+
+      expect(ctx.slack.posted.at(-1)?.metadata?.event_payload).toMatchObject({
+        repo: "acme/docs",
+        version: 2,
+      });
+    });
+
+    it("replaces the previous draft: it loses its buttons and its metadata says superseded", async () => {
+      const ctx = await draftedThread();
+      ctx.llm.callToolNext("propose_draft", { ...draft, title: "Exportar pedidos a Excel" });
+
+      await revise(ctx, ctx.draftTs, "que sea Excel", "100.5");
+
+      const update = ctx.slack.updated.find((u) => u.ts === ctx.draftTs);
+      expect(update?.metadata?.event_payload).toMatchObject({
+        status: "superseded",
+        title: "Exportar pedidos a CSV",
+        version: 1,
+      });
+      expect(update?.blocks.some((b) => b.type === "actions")).toBe(false);
+      expect(JSON.stringify(update?.blocks)).toContain(strings.supersededNote(2));
+    });
+
+    it("ignores Revisar and Cancelar on a replaced draft", async () => {
+      const ctx = await draftedThread();
+      ctx.llm.callToolNext("propose_draft", { ...draft, title: "Exportar pedidos a Excel" });
+      await revise(ctx, ctx.draftTs, "que sea Excel", "100.5");
+      const posts = ctx.slack.posted.length;
+      const updates = ctx.slack.updated.length;
+
+      await ctx.engagement.onRevise({ channel: "C1", messageTs: ctx.draftTs, user: "U_LUIS" });
+      await ctx.engagement.onCancel({ channel: "C1", messageTs: ctx.draftTs, user: "U_LUIS" });
+
+      expect(ctx.slack.posted).toHaveLength(posts);
+      expect(ctx.slack.updated).toHaveLength(updates);
+    });
+
+    it("supports repeated revisions", async () => {
+      const ctx = await draftedThread();
+      ctx.llm.callToolNext("propose_draft", { ...draft, title: "v2" });
+      await revise(ctx, ctx.draftTs, "cambio 1", "100.5");
+      const secondTs = "9000.000004";
+      ctx.llm.callToolNext("propose_draft", { ...draft, title: "v3" });
+
+      const third = await revise(ctx, secondTs, "cambio 2", "100.7");
+
+      expect(third?.metadata?.event_payload).toMatchObject({ title: "v3", version: 3 });
+      expect(
+        ctx.slack.updated.find((u) => u.ts === secondTs)?.metadata?.event_payload,
+      ).toMatchObject({ status: "superseded", title: "v2" });
+      expect(JSON.stringify(ctx.llm.requests.at(-1)?.messages)).toContain("v2");
+    });
+
+    it("asks only once when Revisar is clicked twice", async () => {
+      const { slack, engagement, draftTs } = await draftedThread();
+
+      await engagement.onRevise({ channel: "C1", messageTs: draftTs, user: "U_LUIS" });
+      await engagement.onRevise({ channel: "C1", messageTs: draftTs, user: "U_ANA" });
+
+      const prompts = [strings.revisePrompt("U_LUIS"), strings.revisePrompt("U_ANA")];
+      expect(slack.posted.filter((p) => prompts.includes(p.text))).toHaveLength(1);
+    });
+  });
 });
