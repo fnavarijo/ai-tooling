@@ -1,3 +1,4 @@
+import { createGithubAppClient } from "@ai-tooling/github";
 import { createAnthropicClient } from "@ai-tooling/llm";
 import { loadSkill, wrapForSlack } from "@ai-tooling/skills";
 import { App, type BlockAction, LogLevel } from "@slack/bolt";
@@ -25,6 +26,10 @@ export async function createBoltApp(env: Env, logger: Logger): Promise<App> {
   const engagement = createEngagement({
     slack: createSlackWebAdapter(app.client),
     llm: createAnthropicClient(env.ANTHROPIC_API_KEY),
+    github: createGithubAppClient({
+      appId: env.GITHUB_APP_ID,
+      privateKey: env.GITHUB_APP_PRIVATE_KEY,
+    }),
     skill: {
       name: skillName,
       systemPrompt: wrapForSlack(skill, { draftTool: proposeDraftTool.name }),
@@ -46,11 +51,16 @@ export async function createBoltApp(env: Env, logger: Logger): Promise<App> {
       user: click.user.id,
     });
   });
-  // Crear (#5) and Revisar (#6) are shown but not wired yet: ack so Slack shows no error.
-  // Replace these registrations when wiring them.
-  app.action(DRAFT_ACTIONS.create, async ({ ack }) => {
+  app.action(DRAFT_ACTIONS.create, async ({ ack, body }) => {
     await ack();
+    const click = body as BlockAction;
+    await engagement.onCreate({
+      channel: click.container.channel_id,
+      messageTs: click.container.message_ts,
+      user: click.user.id,
+    });
   });
+  // Revisar (#6) is shown but not wired yet: ack so Slack shows no error.
   app.action(DRAFT_ACTIONS.revise, async ({ ack }) => {
     await ack();
   });

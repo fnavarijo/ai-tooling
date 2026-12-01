@@ -2,7 +2,7 @@
 
 A Slack bot that grills a user about a requirement, in a thread, until the requirement is unambiguous, then files it as a single GitHub issue an implementer (human or AI coding agent) can act on without reading the conversation.
 
-Status: agreed design, v1. In progress: thread engagement, grilling replies, the draft preview and *Cancelar* are implemented; *Crear*, *Revisar* and filing are not yet (their buttons show but do nothing). Until the GitHub App allowlist exists, the target repo is the channel default from `config.ts`, or in DMs the repo the model put in the draft, unchecked.
+Status: agreed design, v1. In progress: thread engagement, grilling replies, the draft preview, *Cancelar* and *Crear* (filing) are implemented; *Revisar* is not yet (its button shows but does nothing). Until the GitHub App allowlist exists, the target repo is the channel default from `config.ts`, or in DMs the repo the model put in the draft, unchecked; filing looks up the App's installation for that repo and fails if there is none. *Crear* on a draft without a repo files nothing and asks for one.
 
 ## Goals
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createEngagement, type Logger } from "./engagement.js";
+import { FakeGithub } from "./fake-github.js";
 import { FakeLlm } from "./fake-llm.js";
 import { FakeSlack } from "./fake-slack.js";
 import { strings } from "./strings.js";
@@ -25,6 +26,7 @@ function setup() {
   const engagement = createEngagement({
     slack,
     llm,
+    github: new FakeGithub(),
     log,
     botId: BOT_ID,
     botUserId: BOT_USER_ID,
