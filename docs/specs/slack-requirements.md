@@ -2,7 +2,7 @@
 
 A Slack bot that grills a user about a requirement, in a thread, until the requirement is unambiguous, then files it as a single GitHub issue an implementer (human or AI coding agent) can act on without reading the conversation.
 
-Status: agreed design, v1. Not yet implemented.
+Status: agreed design, v1. In progress: thread engagement and grilling replies are implemented; drafts, approval and filing are not yet.
 
 ## Goals
 
@@ -40,7 +40,7 @@ Status: agreed design, v1. Not yet implemented.
    - **Cancelar**: the bot acknowledges and stops engaging in the thread.
 6. **File.** On *Crear*, the bot creates the issue and replies in the thread with its link. The draft message is updated to show it was filed, and its buttons are removed.
 
-Messages arriving in the same thread are processed sequentially, in order, through an in-process per-thread queue (Bolt does not order handlers). The slash command and button clicks call `ack()` immediately, then do the slow work. The bot ignores messages with a subtype or a `bot_id`, so its own posts and edits never trigger it. A thread is engaged if the bot has posted in it; an in-memory cache of engaged threads avoids a `conversations.replies` call for every reply in busy channels, and is rebuilt lazily after a restart. A thread with a filed or cancelled draft is closed; a new mention starts a new thread.
+Messages arriving in the same thread are processed sequentially, in order, through an in-process per-thread queue (Bolt does not order handlers). The slash command and button clicks call `ack()` immediately, then do the slow work. The bot ignores messages with a subtype or a `bot_id`, so its own posts and edits never trigger it. A thread is engaged if the bot has posted in it; every turn reads the thread once, and that same read decides whether the thread is engaged; an in-memory cache of engaged threads skips the check (not the read) and is rebuilt lazily after a restart. When two messages arrive before the bot answers, the first reply answers both and the second turn posts nothing, since the bot already has the last word. A thread with a filed or cancelled draft is closed; a new mention starts a new thread.
 
 ## Target repository
 

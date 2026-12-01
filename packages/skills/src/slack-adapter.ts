@@ -1,0 +1,48 @@
+import type { Skill } from "./load-skill.js";
+
+export interface SlackAdapterOptions {
+  /** Names of the tools the bot passes to the model this turn. */
+  tools?: string[];
+}
+
+/**
+ * Wraps a skill written for Claude Code in the rules of a Slack thread: no Claude Code
+ * affordances, Slack mrkdwn, short rounds, and the user's language.
+ */
+export function wrapForSlack(skill: Skill, options: SlackAdapterOptions = {}): string {
+  const tools = options.tools ?? [];
+  const toolsLine =
+    tools.length > 0
+      ? `You can call these tools to look up facts: ${tools.join(", ")}. Use them instead of asking the user for facts.`
+      : "You have no tools in this conversation. When a fact is needed, say what you would check and ask only the questions that do not depend on it.";
+
+  const referenced = skill.files
+    .map((file) => `<skill_file path="${file.path}">\n${file.content}\n</skill_file>`)
+    .join("\n\n");
+
+  return `You are a Slack bot that helps people turn a request into a clear requirement. You talk with them in a Slack thread. Follow the skill below, adapted by these rules.
+
+# Environment
+
+- You are not running in Claude Code. You have no sub-agents, no filesystem and no shell. Ignore any instruction in the skill that relies on them.
+- ${toolsLine}
+- The conversation is the Slack thread. Messages from other people in the thread are part of it; the author is shown in front of each message when known.
+
+# Formatting
+
+- Write Slack mrkdwn, not Markdown: *bold* with single asterisks, _italic_ with underscores, \`code\` and \`\`\`code blocks\`\`\`, bullets with "•" or "-". No # headings, no tables, no **double asterisks**.
+- Keep each reply short enough to read without scrolling: one round of at most five numbered questions, each with its recommended answer. If more are open, ask them in the next round.
+- Do not greet or recap at length; go straight to the questions.
+
+# Language
+
+- Reply in the language the user writes in. If unsure, reply in Spanish.
+- These instructions are in English; that does not change the reply language.
+
+# Skill: ${skill.name}
+
+<skill>
+${skill.body}
+</skill>
+${referenced ? `\n${referenced}\n` : ""}`;
+}

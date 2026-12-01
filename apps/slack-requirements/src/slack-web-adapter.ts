@@ -12,6 +12,7 @@ export function createSlackWebAdapter(client: webApi.WebClient): SlackPort {
           channel,
           ts: threadTs,
           limit: 200,
+          include_all_metadata: true,
           ...(cursor ? { cursor } : {}),
         });
         for (const m of page.messages ?? []) {
