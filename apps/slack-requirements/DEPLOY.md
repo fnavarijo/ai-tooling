@@ -23,7 +23,7 @@ When the manifest changes later, paste the new version under **App Manifest** an
    - Metadata: **Read-only** (mandatory)
 4. **Where can this GitHub App be installed?** Only on this account. Create the App.
 5. On the App's **General** page, the **App ID** is `GITHUB_APP_ID`. Under **Private keys → Generate a private key** GitHub downloads a `.pem` file: that is `GITHUB_APP_PRIVATE_KEY`.
-6. **Install App** → choose the account → **Only select repositories** → pick every repo the bot may file issues in. Filing in a repo the App is not installed on fails.
+6. **Install App** → choose the account → **Only select repositories** → pick every repo the bot may file issues in. The repos the App can access are the bot's allowlist: it refuses any other repo up front, with a message in the thread that lists the repos it can use, so nothing is filed there. Repos added to the installation later work without a restart.
 
 ## 3. Anthropic API key
 
