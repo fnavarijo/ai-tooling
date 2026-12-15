@@ -1,0 +1,13 @@
+# Build context is the monorepo root (see apps/slack-requirements/Dockerfile).
+**/node_modules
+**/dist
+**/.turbo
+**/coverage
+**/*.log
+**/.env
+**/.env.*
+!**/.env.example
+.git
+.github
+.claude
+docs
