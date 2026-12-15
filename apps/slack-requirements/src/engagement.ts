@@ -392,7 +392,12 @@ export function createEngagement(deps: EngagementDeps) {
 
     /** Crear: files the draft as an issue, then closes the draft and the thread. Anyone may click. */
     onCreate(click: DraftClick): Promise<void> {
-      return onDraftClick(click, async ({ channel, threadTs, user, message, state }) => {
+      return onDraftClick(click, async ({ channel, threadTs, user, thread, message, state }) => {
+        // Someone asked to change this draft and the change is not in yet.
+        if (isRevisionPending(thread, botId)) {
+          await slack.postInThread({ channel, threadTs, text: strings.answerRevisionFirst });
+          return;
+        }
         if (!state.repo) {
           await slack.postInThread({ channel, threadTs, text: strings.repoMissingOnCreate });
           return;

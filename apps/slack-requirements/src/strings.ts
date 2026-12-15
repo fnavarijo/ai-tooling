@@ -19,6 +19,8 @@ export const strings = {
   revisePrompt: (user: string) =>
     `<@${user}> ¿Qué quieres cambiar del borrador? Respóndeme en este hilo y te muestro la versión nueva.`,
   supersededNote: (version: number) => `Reemplazado por la versión ${version}.`,
+  answerRevisionFirst:
+    "Antes de crear el ticket, respóndeme en este hilo qué quieres cambiar del borrador; luego le das a *Crear* en la versión nueva.",
   cancelledReply:
     "Listo, cancelé el borrador. No sigo en este hilo; mencióname en un mensaje nuevo para empezar otro.",
   commandParent: (user: string, text: string) => `Requisito de <@${user}>: ${text}`,

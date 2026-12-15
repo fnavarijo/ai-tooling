@@ -26,7 +26,7 @@ function setup(slack = new FakeSlack(BOT_ID), github = new FakeGithub()) {
       languages: { "acme/docs": "en" },
     },
   });
-  return { slack, llm, engagement };
+  return { slack, llm, github, engagement };
 }
 
 function userSays(slack: FakeSlack, channel: string, threadTs: string, ts: string, text: string) {
@@ -545,6 +545,33 @@ describe("drafting", () => {
         ctx.slack.updated.find((u) => u.ts === secondTs)?.metadata?.event_payload,
       ).toMatchObject({ status: "superseded", title: "v2" });
       expect(JSON.stringify(ctx.llm.requests.at(-1)?.messages)).toContain("v2");
+    });
+
+    it("refuses Crear while a revision is unanswered, asking for the change first", async () => {
+      const { slack, github, engagement, draftTs } = await draftedThread();
+      await engagement.onRevise({
+        channel: "C1",
+        messageTs: draftTs,
+        threadTs: "100.1",
+        user: "U_LUIS",
+      });
+      const updates = slack.updated.length;
+
+      await engagement.onCreate({
+        channel: "C1",
+        messageTs: draftTs,
+        threadTs: "100.1",
+        user: "U_ANA",
+      });
+
+      expect(github.issues).toHaveLength(0);
+      expect(slack.updated).toHaveLength(updates);
+      expect(slack.posted.at(-1)).toEqual({
+        channel: "C1",
+        threadTs: "100.1",
+        text: strings.answerRevisionFirst,
+      });
+      expect(strings.answerRevisionFirst).toMatch(/cambiar/);
     });
 
     it("asks only once when Revisar is clicked twice", async () => {
