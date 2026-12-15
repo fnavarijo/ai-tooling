@@ -118,7 +118,7 @@ describe("Crear", () => {
     expect(update?.blocks.some((b) => b.type === "actions")).toBe(false);
     expect(JSON.stringify(update?.blocks)).toContain(strings.filedNote("U_LUIS", url, 1));
     expect(slack.posted).toEqual([
-      { channel: "C1", threadTs: "100.1", text: strings.filedReply(url, 1) },
+      { channel: "C1", threadTs: "100.1", text: strings.filedReply(url, 1, false) },
     ]);
   });
 
@@ -314,7 +314,7 @@ describe("Crear", () => {
     const url = "https://github.com/acme/foody/issues/1";
     expect(github.issues).toHaveLength(1);
     expect(slack.posted).toEqual([
-      { channel: "C1", threadTs: "100.1", text: strings.filedReply(url, 1) },
+      { channel: "C1", threadTs: "100.1", text: strings.filedReply(url, 1, false) },
     ]);
   });
 });

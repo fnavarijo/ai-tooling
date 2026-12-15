@@ -144,15 +144,26 @@ export function createEngagement(deps: EngagementDeps) {
   const isClosed = (thread: ThreadMessage[]) =>
     draftsIn(thread).some((d) => d.status === "filed" || d.status === "cancelled");
 
-  /** Reads the thread, asks Claude for the next reply or a draft, and posts it. */
+  /**
+   * Reads the thread, asks Claude for the next reply or a draft, and posts it. In a closed
+   * thread, a message `addressed` to the bot (a mention, or any reply in a DM) gets a hint to
+   * start a new session instead; others get nothing.
+   */
   async function takeTurn(
     channel: string,
     threadTs: string,
     trigger: MentionEvent | MessageEvent,
     thread: ThreadMessage[],
+    addressed: boolean,
   ): Promise<void> {
     const threadId = key(channel, threadTs);
-    if (isClosed(thread)) return;
+    if (isClosed(thread)) {
+      if (addressed) {
+        const text = strings.threadClosed(isDmChannel(channel));
+        await slack.postInThread({ channel, threadTs, text });
+      }
+      return;
+    }
     const readable = withOpeningsAsUser(withDraftsSpelledOut(thread, botId), botId);
     const messages = toConversation(withTrigger(readable, trigger), {
       botId,
@@ -344,7 +355,7 @@ export function createEngagement(deps: EngagementDeps) {
     const threadTs = event.threadTs ?? event.ts;
     return inThread(event.channel, threadTs, async () => {
       const thread = await slack.readThread(event.channel, threadTs);
-      await takeTurn(event.channel, threadTs, event, thread);
+      await takeTurn(event.channel, threadTs, event, thread, true);
     });
   }
 
@@ -384,7 +395,7 @@ export function createEngagement(deps: EngagementDeps) {
       };
       return inThread(command.channel, parentTs, async () => {
         const thread = await slack.readThread(command.channel, parentTs);
-        await takeTurn(command.channel, parentTs, opening, thread);
+        await takeTurn(command.channel, parentTs, opening, thread, true);
       });
     },
 
@@ -401,7 +412,7 @@ export function createEngagement(deps: EngagementDeps) {
         const isEngaged =
           engaged.has(key(channel, threadTs)) || thread.some((m) => m.botId === botId);
         if (!isEngaged) return;
-        await takeTurn(channel, threadTs, event, thread);
+        await takeTurn(channel, threadTs, event, thread, isDm);
       });
     },
 
@@ -449,7 +460,7 @@ export function createEngagement(deps: EngagementDeps) {
         await slack.postInThread({
           channel,
           threadTs,
-          text: strings.filedReply(issue.url, issue.number),
+          text: strings.filedReply(issue.url, issue.number, isDmChannel(channel)),
         });
       });
     },
@@ -468,7 +479,8 @@ export function createEngagement(deps: EngagementDeps) {
     onCancel(click: DraftClick): Promise<void> {
       return onDraftClick(click, async ({ channel, threadTs, user, message, state }) => {
         await closeDraft(channel, message, state, "cancelled", strings.cancelledNote(user));
-        await slack.postInThread({ channel, threadTs, text: strings.cancelledReply });
+        const text = strings.cancelledReply(isDmChannel(channel));
+        await slack.postInThread({ channel, threadTs, text });
       });
     },
   };
@@ -497,6 +509,14 @@ function withOpeningsAsUser(thread: ThreadMessage[], botId: string): ThreadMessa
     if (typeof user !== "string" || typeof text !== "string") return m;
     return { ts: m.ts, user, text };
   });
+}
+
+/**
+ * True for a DM with the bot. Slack's DM channel IDs start with `D`; this covers places that
+ * have no `channel_type`, such as button clicks.
+ */
+function isDmChannel(channel: string): boolean {
+  return channel.startsWith("D");
 }
 
 /** Slack may not return a just-posted message yet; make sure the one we are answering is there. */

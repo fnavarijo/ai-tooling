@@ -348,11 +348,11 @@ describe("drafting", () => {
       expect(slack.posted.at(-1)).toEqual({
         channel: "C1",
         threadTs: "100.1",
-        text: strings.cancelledReply,
+        text: strings.cancelledReply(false),
       });
     });
 
-    it("stops engaging in the thread, even after a restart", async () => {
+    it("stops engaging in the thread, even after a restart; a mention gets one hint to start anew", async () => {
       const { slack, llm, engagement, draftTs } = await draftedThread();
       await engagement.onCancel({
         channel: "C1",
@@ -364,15 +364,55 @@ describe("drafting", () => {
       const calls = llm.requests.length;
 
       await engagement.onMessage(userSays(slack, "C1", "100.1", "100.9", "una cosa más"));
-      await engagement.onMention(
-        userSays(slack, "C1", "100.1", "101.0", `<@${BOT_USER_ID}> ¿sigues?`),
-      );
       const restarted = setup(slack);
       await restarted.engagement.onMessage(userSays(slack, "C1", "100.1", "101.1", "¿hola?"));
-
       expect(slack.posted).toHaveLength(posts);
+
+      await restarted.engagement.onMention(
+        userSays(slack, "C1", "100.1", "101.2", `<@${BOT_USER_ID}> ¿sigues?`),
+      );
+
+      expect(slack.posted.slice(posts)).toEqual([
+        { channel: "C1", threadTs: "100.1", text: strings.threadClosed(false) },
+      ]);
+      expect(strings.threadClosed(false)).toMatch(/mensaje nuevo/);
       expect(llm.requests).toHaveLength(calls);
       expect(restarted.llm.requests).toHaveLength(0);
+    });
+
+    it("in a DM, closes without asking to be mentioned, and hints the same way on a later reply", async () => {
+      const ctx = setup();
+      await ctx.engagement.onMessage({
+        ...userSays(ctx.slack, "D9", "100.1", "100.1", "exportar"),
+        channelType: "im",
+      });
+      ctx.llm.callToolNext("propose_draft", { ...draft, repo: "acme/foody" });
+      await ctx.engagement.onMessage({
+        ...userSays(ctx.slack, "D9", "100.1", "100.3", "acme/foody"),
+        channelType: "im",
+      });
+      await ctx.engagement.onCancel({
+        channel: "D9",
+        messageTs: "9000.000002",
+        threadTs: "100.1",
+        user: "U_ANA",
+      });
+      await ctx.engagement.onMessage({
+        ...userSays(ctx.slack, "D9", "100.1", "100.5", "¿sigues?"),
+        channelType: "im",
+      });
+
+      expect(ctx.slack.posted.slice(-2).map((p) => p.text)).toEqual([
+        strings.cancelledReply(true),
+        strings.threadClosed(true),
+      ]);
+      for (const text of [
+        strings.cancelledReply(true),
+        strings.filedReply("https://github.com/acme/foody/issues/1", 1, true),
+        strings.threadClosed(true),
+      ]) {
+        expect(text).not.toMatch(/menci[oó]n/i);
+      }
     });
 
     it("does nothing for a draft that is already closed or a message that is not a draft", async () => {
@@ -404,7 +444,7 @@ describe("drafting", () => {
       });
 
       expect(slack.updated).toHaveLength(1);
-      expect(slack.posted.filter((p) => p.text === strings.cancelledReply)).toHaveLength(1);
+      expect(slack.posted.filter((p) => p.text === strings.cancelledReply(false))).toHaveLength(1);
     });
   });
   describe("Revisar", () => {

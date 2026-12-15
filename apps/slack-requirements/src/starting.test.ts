@@ -214,7 +214,7 @@ describe("target repo in a DM", () => {
     expect(github.issues).toMatchObject([{ repo: "acme/shop", title: draft.title }]);
     expect(github.issues[0]?.body).toContain("https://example.slack.com/archives/D9/p1001");
     expect(slack.posted.at(-1)?.text).toBe(
-      strings.filedReply("https://github.com/acme/shop/issues/1", 1),
+      strings.filedReply("https://github.com/acme/shop/issues/1", 1, true),
     );
   });
 });

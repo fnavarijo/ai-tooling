@@ -4,6 +4,13 @@ function availableRepos(available: string[]): string {
     : "La GitHub App no tiene acceso a ningún repo todavía.";
 }
 
+/** How to start another session: a mention in a channel; in a DM, any new message. */
+function startAnother(isDm: boolean): string {
+  return isDm
+    ? "escríbeme en un mensaje nuevo, fuera de este hilo, para empezar otro."
+    : "mencióname en un mensaje nuevo para empezar otro.";
+}
+
 /** Fixed user-facing strings. Spanish only; no i18n framework (see spec, "Users and language"). */
 export const strings = {
   labelDescription: "Requisito redactado desde Slack",
@@ -23,8 +30,9 @@ export const strings = {
   supersededNote: (version: number) => `Reemplazado por la versión ${version}.`,
   answerRevisionFirst:
     "Antes de crear el ticket, respóndeme en este hilo qué quieres cambiar del borrador; luego le das a *Crear* en la versión nueva.",
-  cancelledReply:
-    "Listo, cancelé el borrador. No sigo en este hilo; mencióname en un mensaje nuevo para empezar otro.",
+  cancelledReply: (isDm: boolean) =>
+    `Listo, cancelé el borrador. No sigo en este hilo; ${startAnother(isDm)}`,
+  threadClosed: (isDm: boolean) => `Este hilo ya está cerrado; ${startAnother(isDm)}`,
   commandParent: (user: string, text: string) => `Requisito de <@${user}>: ${text}`,
   commandUsage:
     "Uso: `/requirements <qué necesitas>`. Te hago preguntas en un hilo y redacto el ticket.",
@@ -42,6 +50,6 @@ export const strings = {
     `No tengo acceso a \`${repo}\`. ${availableRepos(available)} Usa *Revisar* para cambiar el repo.`,
   filedNote: (user: string, url: string, number: number) =>
     `Creado por <@${user}> como <${url}|#${number}>.`,
-  filedReply: (url: string, number: number) =>
-    `Listo, creé el ticket <${url}|#${number}>. Cierro este hilo; mencióname en un mensaje nuevo para empezar otro.`,
+  filedReply: (url: string, number: number, isDm: boolean) =>
+    `Listo, creé el ticket <${url}|#${number}>. Cierro este hilo; ${startAnother(isDm)}`,
 } as const;
