@@ -11,19 +11,22 @@ import { config } from "./config.js";
 import { toConversation } from "./conversation.js";
 import {
   closedDraftBlocks,
+  DRAFT_EVENT_TYPE,
   type DraftState,
   draftForModel,
   draftMessage,
-  type IssueLanguage,
+  ourDraft,
   parseDraftInput,
   proposeDraftTool,
-  readDraftState,
 } from "./draft.js";
 import { asksForDraft, repromptToDraft } from "./force-draft.js";
 import { createKeyedQueue } from "./keyed-queue.js";
+import { createRepoSelection, type RepoSettings } from "./repo-selection.js";
 import { isRevisionPending, repromptToRevise, revisionPrompt } from "./revision.js";
 import type { SlackPort, ThreadMessage } from "./slack-port.js";
 import { strings } from "./strings.js";
+
+export type { RepoSettings } from "./repo-selection.js";
 
 /** The subset of pino the engagement logic uses. */
 export interface Logger {
@@ -37,14 +40,6 @@ export interface RunnableSkill {
   systemPrompt: string;
   model: string;
   effort: Effort;
-}
-
-/** Where issues go and in which language (see spec, "Target repository" and "The issue"). */
-export interface RepoSettings {
-  /** Slack channel ID → default `owner/name`. */
-  channelDefaults: Record<string, string>;
-  /** `owner/name` → issue language; Spanish when absent. */
-  languages: Record<string, IssueLanguage>;
 }
 
 export interface EngagementDeps {
@@ -102,6 +97,17 @@ export interface DraftClick {
   user: string;
 }
 
+/** A still-open draft a button was clicked on, with its thread as read in the thread's queue. */
+interface OpenDraft {
+  channel: string;
+  threadTs: string;
+  /** Who clicked. */
+  user: string;
+  thread: ThreadMessage[];
+  message: ThreadMessage;
+  state: DraftState;
+}
+
 /**
  * Decides which Slack events the bot answers, and answers them by running the skill over the
  * whole thread. Stateless apart from caches: every turn rebuilds the conversation from Slack.
@@ -116,13 +122,14 @@ export function createEngagement(deps: EngagementDeps) {
   const allowlist = createRepoAllowlist(() => github.listRepos(), {
     maxAgeMs: config.allowlistMaxAgeMs,
   });
+  const selection = createRepoSelection(allowlist, repos);
   const engaged = new Set<string>();
   const enqueue = createKeyedQueue();
   const key = (channel: string, threadTs: string) => `${channel}:${threadTs}`;
 
   const draftsIn = (thread: ThreadMessage[]) =>
     thread.flatMap((m) => {
-      const state = m.botId === botId ? readDraftState(m.metadata) : undefined;
+      const state = ourDraft(m, botId);
       return state ? [state] : [];
     });
   const isClosed = (thread: ThreadMessage[]) =>
@@ -159,7 +166,12 @@ export function createEngagement(deps: EngagementDeps) {
 
     // Research tools act on the target repo only; with none yet, the model gets no tools.
     const allowed = await allowlist.list();
-    const researchRepo = reader ? await researchTarget(channel, thread, allowed) : undefined;
+    const latestDraft = draftsIn(thread)
+      .filter((d) => d.status !== "superseded")
+      .at(-1);
+    const researchRepo = reader
+      ? await selection.researchTarget(channel, thread, latestDraft?.repo)
+      : undefined;
     const started = performance.now();
     const logTurn = (outcome: string, usage: Usage, toolCalls: string[]) =>
       log.info(
@@ -182,7 +194,7 @@ export function createEngagement(deps: EngagementDeps) {
         client: llm,
         model: skill.model,
         effort: skill.effort,
-        system: `${skill.systemPrompt}\n${repoContext(repos, channel, allowed, researchRepo)}`,
+        system: `${skill.systemPrompt}\n${await selection.context(channel, allowed, researchRepo)}`,
         messages,
         tools: researchRepo && reader ? createResearchTools(reader, researchRepo) : [],
         finishTool: proposeDraftTool,
@@ -197,12 +209,10 @@ export function createEngagement(deps: EngagementDeps) {
 
     if (result.outcome === "finish") {
       const draft = parseDraftInput(result.input);
-      const { repo, rejected } = await chooseRepo(channel, draft.repo);
+      const { repo, rejected } = await selection.choose(channel, draft.repo);
       if (!repo) {
         // No usable repo (a DM, or a default the App cannot access): ask before showing a draft.
-        const text = rejected
-          ? strings.askRepoAfterRefusal(rejected, await allowlist.list())
-          : strings.askRepo;
+        const text = rejected ? strings.askRepoAfterRefusal(rejected, allowed) : strings.askRepo;
         await slack.postInThread({ channel, threadTs, text });
         engaged.add(threadId);
         return;
@@ -210,12 +220,10 @@ export function createEngagement(deps: EngagementDeps) {
       const message = draftMessage({
         draft,
         repo,
-        language: repo ? languageOf(repos, repo) : "es",
+        language: selection.languageOf(repo),
         origin: await slack.permalink(channel, threadTs),
         version: draftsIn(thread).length + 1,
-        ...(rejected
-          ? { note: strings.repoNotAllowedInDraft(rejected, await allowlist.list()) }
-          : {}),
+        ...(rejected ? { note: strings.repoNotAllowedInDraft(rejected, allowed) } : {}),
       });
       await slack.postInThread({ channel, threadTs, ...message });
       engaged.add(threadId);
@@ -228,70 +236,32 @@ export function createEngagement(deps: EngagementDeps) {
     engaged.add(threadId);
   }
 
-  /**
-   * The draft's target repo, always an allowlisted one: the model's choice when the App can
-   * access it (the conversation pointed there, or a revision changed it), else the channel default
-   * when allowlisted, else none. `rejected` is the model's choice when the App cannot access it.
-   */
-  async function chooseRepo(
-    channel: string,
-    proposed: string,
-  ): Promise<{ repo: string | undefined; rejected?: string }> {
-    const wanted = proposed.trim();
-    const chosen = wanted ? await allowlist.resolve(wanted) : undefined;
-    if (chosen) return { repo: chosen };
-    const fallback = repos.channelDefaults[channel];
-    const repo = fallback ? await allowlist.resolve(fallback) : undefined;
-    return wanted ? { repo, rejected: wanted } : { repo };
-  }
-
-  /**
-   * The allowlisted repo this turn's research tools act on: the latest draft's repo, else the
-   * channel default, else the last allowlisted `owner/name` a person wrote in the thread (how a
-   * DM names its repo before the first draft). Undefined when none is allowlisted.
-   */
-  async function researchTarget(
-    channel: string,
-    thread: ThreadMessage[],
-    allowed: string[],
-  ): Promise<string | undefined> {
-    const match = (repo: string) => allowed.find((r) => r.toLowerCase() === repo.toLowerCase());
-    const latestDraft = draftsIn(thread)
-      .filter((d) => d.status !== "superseded")
-      .at(-1);
-    const fromDraft = latestDraft?.repo ? match(latestDraft.repo) : undefined;
-    if (fromDraft) return fromDraft;
-    const configured = repos.channelDefaults[channel];
-    const fromChannel = configured ? match(configured) : undefined;
-    if (fromChannel) return fromChannel;
-    for (const message of [...thread].reverse()) {
-      if (message.botId !== undefined) continue;
-      for (const [candidate] of Array.from(message.text.matchAll(REPO_MENTION)).reverse()) {
-        const found = match(candidate);
-        if (found) return found;
-      }
-    }
-    return undefined;
-  }
-
   /** Marks the thread's earlier open drafts superseded and removes their buttons: only the newest can be filed. */
   async function supersedeOlderDrafts(channel: string, thread: ThreadMessage[], version: number) {
     for (const message of thread) {
-      const state = message.botId === botId ? readDraftState(message.metadata) : undefined;
+      const state = ourDraft(message, botId);
       if (state?.status !== "draft") continue;
-      const superseded: DraftState = { ...state, status: "superseded" };
-      await slack.updateMessage({
-        channel,
-        ts: message.ts,
-        text: message.text,
-        blocks: closedDraftBlocks(
-          superseded,
-          unescapeSlack(message.text),
-          strings.supersededNote(version),
-        ),
-        metadata: { event_type: message.metadata?.eventType ?? "", event_payload: superseded },
-      });
+      await closeDraft(channel, message, state, "superseded", strings.supersededNote(version));
     }
+  }
+
+  /** Rewrites a draft message as closed: new status, no buttons, a note under the preview. */
+  async function closeDraft(
+    channel: string,
+    message: ThreadMessage,
+    state: DraftState,
+    status: DraftState["status"],
+    note: string,
+  ): Promise<void> {
+    const closed: DraftState = { ...state, status };
+    await slack.updateMessage({
+      channel,
+      ts: message.ts,
+      // Written back exactly as Slack returned it, still escaped.
+      text: message.text,
+      blocks: closedDraftBlocks(closed, unescapeSlack(message.text), note),
+      metadata: { event_type: DRAFT_EVENT_TYPE, event_payload: closed },
+    });
   }
 
   /** Runs `task` after earlier work in the same thread; on failure, logs and apologises in the thread. */
@@ -308,6 +278,27 @@ export function createEngagement(deps: EngagementDeps) {
           log.error({ err: postError, threadId }, "failed to post error message");
         }
       }
+    });
+  }
+
+  /**
+   * Shared start of every draft button: finds the clicked message, then, in the thread's queue,
+   * re-reads the thread (an earlier click may have closed the draft meanwhile) and runs `handle`
+   * only for one of our drafts that is still open.
+   */
+  async function onDraftClick(
+    click: DraftClick,
+    handle: (draft: OpenDraft) => Promise<void>,
+  ): Promise<void> {
+    const found = await slack.readMessage(click.channel, click.messageTs);
+    if (!found || found.botId !== botId || !found.threadTs) return;
+    const { threadTs } = found;
+    return inThread(click.channel, threadTs, async () => {
+      const thread = await slack.readThread(click.channel, threadTs);
+      const message = thread.find((m) => m.ts === click.messageTs);
+      const state = message && ourDraft(message, botId);
+      if (!message || state?.status !== "draft") return;
+      await handle({ channel: click.channel, threadTs, user: click.user, thread, message, state });
     });
   }
 
@@ -378,31 +369,17 @@ export function createEngagement(deps: EngagementDeps) {
     },
 
     /** Crear: files the draft as an issue, then closes the draft and the thread. Anyone may click. */
-    async onCreate(click: DraftClick): Promise<void> {
-      const found = await slack.readMessage(click.channel, click.messageTs);
-      if (!found || found.botId !== botId || !found.threadTs) return;
-      const { threadTs } = found;
-      return inThread(click.channel, threadTs, async () => {
-        // Re-read inside the queue: an earlier click may have filed or cancelled it meanwhile.
-        const message = await slack.readMessage(click.channel, click.messageTs);
-        const state = message && readDraftState(message.metadata);
-        if (!message || state?.status !== "draft") return;
+    onCreate(click: DraftClick): Promise<void> {
+      return onDraftClick(click, async ({ channel, threadTs, user, message, state }) => {
         if (!state.repo) {
-          await slack.postInThread({
-            channel: click.channel,
-            threadTs,
-            text: strings.repoMissingOnCreate,
-          });
+          await slack.postInThread({ channel, threadTs, text: strings.repoMissingOnCreate });
           return;
         }
         // Checked at click time too: the draft's metadata may predate a change to the installation.
         const repo = await allowlist.resolve(state.repo);
         if (!repo) {
-          await slack.postInThread({
-            channel: click.channel,
-            threadTs,
-            text: strings.repoNotAllowedOnCreate(state.repo, await allowlist.list()),
-          });
+          const text = strings.repoNotAllowedOnCreate(state.repo, await allowlist.list());
+          await slack.postInThread({ channel, threadTs, text });
           return;
         }
         const body = unescapeSlack(message.text);
@@ -413,20 +390,10 @@ export function createEngagement(deps: EngagementDeps) {
           body,
           labels: [REQUIREMENTS_LABEL.name],
         });
-        const filed: DraftState = { ...state, status: "filed" };
-        await slack.updateMessage({
-          channel: click.channel,
-          ts: click.messageTs,
-          text: message.text,
-          blocks: closedDraftBlocks(
-            filed,
-            body,
-            strings.filedNote(click.user, issue.url, issue.number),
-          ),
-          metadata: { event_type: message.metadata?.eventType ?? "", event_payload: filed },
-        });
+        const note = strings.filedNote(user, issue.url, issue.number);
+        await closeDraft(channel, message, state, "filed", note);
         await slack.postInThread({
-          channel: click.channel,
+          channel,
           threadTs,
           text: strings.filedReply(issue.url, issue.number),
         });
@@ -434,53 +401,20 @@ export function createEngagement(deps: EngagementDeps) {
     },
 
     /** Revisar: asks what to change; the next message in the thread then produces an updated draft. */
-    async onRevise(click: DraftClick): Promise<void> {
-      const found = await slack.readMessage(click.channel, click.messageTs);
-      if (!found || found.botId !== botId || !found.threadTs) return;
-      const { threadTs } = found;
-      return inThread(click.channel, threadTs, async () => {
-        const thread = await slack.readThread(click.channel, threadTs);
-        const message = thread.find((m) => m.ts === click.messageTs);
-        const state = message && readDraftState(message.metadata);
-        // Only the open, newest draft; and one prompt per revision, however many clicks.
-        if (state?.status !== "draft" || isRevisionPending(thread, botId)) return;
-        await slack.postInThread({
-          channel: click.channel,
-          threadTs,
-          ...revisionPrompt(click.user, state.version),
-        });
-        engaged.add(key(click.channel, threadTs));
+    onRevise(click: DraftClick): Promise<void> {
+      return onDraftClick(click, async ({ channel, threadTs, user, thread, state }) => {
+        // One prompt per revision, however many clicks.
+        if (isRevisionPending(thread, botId)) return;
+        await slack.postInThread({ channel, threadTs, ...revisionPrompt(user, state.version) });
+        engaged.add(key(channel, threadTs));
       });
     },
 
-    /** Cancelar: closes the draft and the thread. Click payloads carry no metadata, so re-fetch. */
-    async onCancel(click: DraftClick): Promise<void> {
-      const found = await slack.readMessage(click.channel, click.messageTs);
-      if (!found || found.botId !== botId || !found.threadTs) return;
-      const { threadTs } = found;
-      return inThread(click.channel, threadTs, async () => {
-        // Re-read inside the queue: an earlier click may have closed it meanwhile.
-        const message = await slack.readMessage(click.channel, click.messageTs);
-        const state = message && readDraftState(message.metadata);
-        if (!message || state?.status !== "draft") return;
-        const cancelled: DraftState = { ...state, status: "cancelled" };
-        await slack.updateMessage({
-          channel: click.channel,
-          ts: click.messageTs,
-          // Written back exactly as Slack returned it, still escaped.
-          text: message.text,
-          blocks: closedDraftBlocks(
-            cancelled,
-            unescapeSlack(message.text),
-            strings.cancelledNote(click.user),
-          ),
-          metadata: { event_type: message.metadata?.eventType ?? "", event_payload: cancelled },
-        });
-        await slack.postInThread({
-          channel: click.channel,
-          threadTs,
-          text: strings.cancelledReply,
-        });
+    /** Cancelar: closes the draft and the thread. */
+    onCancel(click: DraftClick): Promise<void> {
+      return onDraftClick(click, async ({ channel, threadTs, user, message, state }) => {
+        await closeDraft(channel, message, state, "cancelled", strings.cancelledNote(user));
+        await slack.postInThread({ channel, threadTs, text: strings.cancelledReply });
       });
     },
   };
@@ -490,50 +424,13 @@ export function createEngagement(deps: EngagementDeps) {
 const REQUIREMENTS_LABEL = {
   name: "requirements",
   color: "1d76db",
-  description: "Requisito redactado desde Slack",
+  description: strings.labelDescription,
 };
-
-/** The issue language configured for a repo (keys match case-insensitively); Spanish by default. */
-function languageOf(repos: RepoSettings, repo: string): IssueLanguage {
-  const key = Object.keys(repos.languages).find((k) => k.toLowerCase() === repo.toLowerCase());
-  return (key && repos.languages[key]) || "es";
-}
-
-/** An `owner/name` written in a message. */
-const REPO_MENTION = /[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/g;
-
-const languageNames: Record<IssueLanguage, string> = { es: "Spanish", en: "English" };
-
-/**
- * Tells the model which repos it may target, each with its issue language, and which one is the
- * channel's default. Stable per channel while the allowlist does not change.
- */
-function repoContext(
-  repos: RepoSettings,
-  channel: string,
-  allowed: string[],
-  researchRepo: string | undefined,
-): string {
-  const heading = "# Target repository\n\n";
-  const research = researchRepo
-    ? `Your research tools act on ${researchRepo}.`
-    : "You have no research tools in this conversation, since they need a target repo the GitHub App can access.";
-  if (allowed.length === 0) {
-    return `${heading}The GitHub App cannot access any repo yet, so no issue can be filed. Leave repo empty in the draft. ${research}`;
-  }
-  const list = allowed.map((r) => `- ${r} (${languageNames[languageOf(repos, r)]})`).join("\n");
-  const configured = repos.channelDefaults[channel];
-  const fallback = configured && allowed.find((r) => r.toLowerCase() === configured.toLowerCase());
-  const choice = fallback
-    ? `This channel's default repo is ${fallback}. Keep it unless the conversation is clearly about another repo from the list; then put that repo in the draft instead.`
-    : "This conversation has no default repo. Before proposing the draft, settle which repo from the list the issue is for: infer it from the conversation if it is clear, otherwise ask. Put it in the draft as owner/name.";
-  return `${heading}Issues can only be filed in these repos, each written in the language shown:\n${list}\n\n${choice} Never propose a repo outside the list. Write the issue (every field of the draft) in the target repo's language, whatever language the conversation is in.\n\n${research}`;
-}
 
 /** Our draft messages, rewritten so the model sees each draft's title, repo and unescaped body. */
 function withDraftsSpelledOut(thread: ThreadMessage[], botId: string): ThreadMessage[] {
   return thread.map((m) => {
-    const state = m.botId === botId ? readDraftState(m.metadata) : undefined;
+    const state = ourDraft(m, botId);
     return state ? { ...m, text: draftForModel(state, unescapeSlack(m.text)) } : m;
   });
 }

@@ -1,11 +1,16 @@
+import { sameRepo } from "@ai-tooling/github";
+
 /**
  * The repos the bot may target: those the GitHub App installation can access (see spec,
  * "Target repository"). Loaded from GitHub and cached; a repo missing from the cache triggers
  * one reload before it is rejected, so a newly installed repo works without a restart.
  */
 export interface RepoAllowlist {
-  /** The repo as GitHub spells it, if allowlisted (matched case-insensitively); else undefined. */
-  resolve(repo: string): Promise<string | undefined>;
+  /**
+   * The repo as GitHub spells it, if allowlisted (matched case-insensitively); else undefined.
+   * A miss reloads the list once unless `reloadOnMiss` is false (e.g. scanning free text).
+   */
+  resolve(repo: string, options?: { reloadOnMiss?: boolean }): Promise<string | undefined>;
   /** Every allowlisted repo, sorted. */
   list(): Promise<string[]>;
 }
@@ -46,14 +51,13 @@ export function createRepoAllowlist(
     return { repos: await reload(), fresh: true };
   }
 
-  const find = (repos: string[], repo: string) =>
-    repos.find((r) => r.toLowerCase() === repo.trim().toLowerCase());
+  const find = (repos: string[], repo: string) => repos.find((r) => sameRepo(r, repo));
 
   return {
-    async resolve(repo) {
+    async resolve(repo, { reloadOnMiss = true } = {}) {
       const { repos, fresh } = await current();
       const found = find(repos, repo);
-      if (found || fresh) return found;
+      if (found || fresh || !reloadOnMiss) return found;
       return find(await reload(), repo);
     },
     async list() {

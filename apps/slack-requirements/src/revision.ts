@@ -1,4 +1,4 @@
-import { readDraftState } from "./draft.js";
+import { ourDraft } from "./draft.js";
 import type { OutgoingMetadata, ThreadMessage } from "./slack-port.js";
 import { strings } from "./strings.js";
 
@@ -20,8 +20,8 @@ export function revisionPrompt(
 export function isRevisionPending(thread: ThreadMessage[], botId: string): boolean {
   const marker = thread.findLast(
     (m) =>
-      m.botId === botId &&
-      (m.metadata?.eventType === REVISION_EVENT_TYPE || readDraftState(m.metadata) !== undefined),
+      (m.botId === botId && m.metadata?.eventType === REVISION_EVENT_TYPE) ||
+      ourDraft(m, botId) !== undefined,
   );
   return marker?.metadata?.eventType === REVISION_EVENT_TYPE;
 }

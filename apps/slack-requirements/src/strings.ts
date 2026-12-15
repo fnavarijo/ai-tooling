@@ -6,6 +6,7 @@ function availableRepos(available: string[]): string {
 
 /** Fixed user-facing strings. Spanish only; no i18n framework (see spec, "Users and language"). */
 export const strings = {
+  labelDescription: "Requisito redactado desde Slack",
   genericError: "Algo falló, intenta de nuevo.",
   draftHeading: "Borrador del ticket",
   repoLabel: "Repo",

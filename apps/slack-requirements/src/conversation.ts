@@ -1,5 +1,5 @@
 import type { LlmMessage } from "@ai-tooling/llm";
-import { readDraftState } from "./draft.js";
+import { ourDraft } from "./draft.js";
 import type { ThreadMessage } from "./slack-port.js";
 
 export interface ConversationOptions {
@@ -72,7 +72,7 @@ function toEntries(thread: ThreadMessage[], options: ConversationOptions): Entry
     };
     entries.push(entry);
     // A superseded draft was replaced by a newer one; the current draft is the one to keep.
-    const draft = ours ? readDraftState(message.metadata) : undefined;
+    const draft = ourDraft(message, botId);
     if (draft && draft.status !== "superseded") latestDraft = entry;
   }
 

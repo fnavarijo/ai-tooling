@@ -1,7 +1,7 @@
 import type { ToolDefinition } from "@ai-tooling/llm";
 import type { types } from "@slack/bolt";
 import { z } from "zod";
-import type { MessageMetadata } from "./slack-port.js";
+import type { MessageMetadata, ThreadMessage } from "./slack-port.js";
 import { strings } from "./strings.js";
 
 /** Slack `event_type` of the draft message's metadata. Letters, digits and `_` only, or Slack drops it. */
@@ -248,4 +248,9 @@ export function readDraftState(metadata: MessageMetadata | undefined): DraftStat
   if (metadata?.eventType !== DRAFT_EVENT_TYPE) return undefined;
   const parsed = draftStateSchema.safeParse(metadata.payload);
   return parsed.success ? parsed.data : undefined;
+}
+
+/** The draft state of `message` if it is one of our bot's drafts; undefined otherwise. */
+export function ourDraft(message: ThreadMessage, botId: string): DraftState | undefined {
+  return message.botId === botId ? readDraftState(message.metadata) : undefined;
 }

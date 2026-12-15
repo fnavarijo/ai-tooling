@@ -12,3 +12,13 @@ export function parseRepo(fullName: string): RepoRef {
     throw new Error(`repo must be owner/name, got ${JSON.stringify(fullName)}`);
   return { owner: match[1], repo: match[2] };
 }
+
+/** How repos are compared: GitHub treats `owner/name` case-insensitively. */
+export function repoKey(fullName: string): string {
+  return fullName.trim().toLowerCase();
+}
+
+/** True when both name the same repo, whatever the case. */
+export function sameRepo(a: string, b: string): boolean {
+  return repoKey(a) === repoKey(b);
+}

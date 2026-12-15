@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseRepo } from "./repo.js";
+import { parseRepo, sameRepo } from "./repo.js";
 
 describe("parseRepo", () => {
   it("splits owner/name", () => {
@@ -12,4 +12,11 @@ describe("parseRepo", () => {
       expect(() => parseRepo(value)).toThrow(/owner\/name/);
     },
   );
+});
+
+describe("sameRepo", () => {
+  it("matches owner/name case-insensitively, ignoring surrounding spaces", () => {
+    expect(sameRepo("Acme/Foody", " acme/foody ")).toBe(true);
+    expect(sameRepo("acme/foody", "acme/docs")).toBe(false);
+  });
 });

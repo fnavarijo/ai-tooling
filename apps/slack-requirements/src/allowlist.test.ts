@@ -36,6 +36,15 @@ describe("repo allowlist", () => {
     expect(github.listRepoCalls).toBe(2);
   });
 
+  it("can look a repo up without asking GitHub again on a miss", async () => {
+    const { github, allowlist } = setup();
+    await allowlist.list();
+
+    expect(await allowlist.resolve("acme/secret", { reloadOnMiss: false })).toBeUndefined();
+    expect(await allowlist.resolve("ACME/docs", { reloadOnMiss: false })).toBe("Acme/Docs");
+    expect(github.listRepoCalls).toBe(1);
+  });
+
   it("asks GitHub once while the list is fresh, and again once it is stale", async () => {
     const { github, allowlist, advance } = setup();
 
