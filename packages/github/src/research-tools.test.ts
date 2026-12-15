@@ -169,6 +169,16 @@ describe("createResearchTools", () => {
     expect(reader.calls).toEqual([]);
   });
 
+  it.each(["(repo:acme/secret)", "foo (org:acme OR bar)"])(
+    "rejects a scope qualifier it cannot strip cleanly, like %j",
+    async (query) => {
+      const { reader, tool } = setup();
+
+      await expect(tool("search_issues").run({ query })).rejects.toThrow(/repo:, org: or user:/);
+      expect(reader.calls).toEqual([]);
+    },
+  );
+
   it("rejects input without the required field before calling GitHub", async () => {
     const { reader, tool } = setup();
 

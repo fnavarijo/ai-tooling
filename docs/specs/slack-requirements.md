@@ -111,7 +111,7 @@ All tools act on the target repo through the GitHub App installation.
 The model proposes the draft; the button handler performs the write. The model has no path to GitHub writes.
 
 - The three read tools sit on a read-only `GithubReader` in `packages/github`, separate from the write client, and are bound to the turn's target repo in code: their inputs have no `repo` field. The turn's target repo is the latest draft's repo, else the channel default, else the last `owner/name` a person wrote in the thread (how a DM names its repo before the first draft), and only ever an allowlisted one. A turn with no such repo gets no research tools.
-- Model-supplied search queries have every `repo:`, `org:` and `user:` qualifier removed (any case, negated or quoted) before the reader appends `repo:<target>`, since GitHub ORs several `repo:` qualifiers. A query left with no terms is refused as an error tool result. The tool descriptions say so.
+- Model-supplied search queries have every `repo:`, `org:` and `user:` qualifier removed (any case, negated or quoted) before the reader appends `repo:<target>`, since GitHub ORs several `repo:` qualifiers. A query that still carries a scope qualifier the strip cannot remove cleanly (e.g. inside parentheses), or that is left with no terms, is refused as an error tool result. The tool descriptions say so.
 - Search returns at most 10 hits; every tool result is capped at 20,000 characters and marked as truncated beyond that.
 - GitHub failures (rate limits, missing paths, invalid queries) go back to the model as error tool results; they never fail the turn.
 - Tool calls are listed by name in the per-turn log line.

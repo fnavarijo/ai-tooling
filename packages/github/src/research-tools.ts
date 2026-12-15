@@ -105,12 +105,21 @@ const SCOPE_NOTE = "Searches stay in this repo: repo:, org: and user: qualifiers
 /** Qualifiers that would widen a search beyond the target repo (GitHub ORs several `repo:`). */
 const SCOPE_QUALIFIER = /(?:^|\s)-?(?:repo|org|user):(?:"[^"]*"|\S*)/gi;
 
+/** A scope qualifier anywhere, e.g. inside parentheses, where stripping would break the query. */
+const ANY_SCOPE_QUALIFIER = /(?<!\w)-?(?:repo|org|user):/i;
+
 /**
  * The model's query without scope qualifiers, so the reader's own `repo:<target>` is the only
- * scope. Throws when nothing else is left to search for.
+ * scope. Throws when a qualifier is left that could not be stripped cleanly, or when nothing
+ * else is left to search for.
  */
 function withinRepo(query: string): string {
   const stripped = query.replace(SCOPE_QUALIFIER, " ").replace(/\s+/g, " ").trim();
+  if (ANY_SCOPE_QUALIFIER.test(stripped)) {
+    throw new Error(
+      "query must not use repo:, org: or user: qualifiers; searches stay in this repo",
+    );
+  }
   if (stripped === "") {
     throw new Error("query needs search terms besides repo:, org: or user: qualifiers");
   }
