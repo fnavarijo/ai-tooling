@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  bodyFromSlack,
   DRAFT_EVENT_TYPE,
   type DraftInput,
   draftMessage,
@@ -7,6 +8,7 @@ import {
   proposeDraftTool,
   readDraftState,
 } from "./draft.js";
+import { strings } from "./strings.js";
 
 const draft: DraftInput = {
   title: "Exportar pedidos a CSV",
@@ -137,6 +139,36 @@ Origen: ${origin}`);
     });
   });
 
+  it("escapes &, < and > in text, and previews the raw body", () => {
+    const context = "Usa &lt; tal cual, <b>negrita</b>, a < b & c";
+    const { text, blocks } = draftMessage({
+      draft: { ...draft, context },
+      repo: "acme/foody",
+      language: "es",
+      origin,
+      version: 1,
+    });
+
+    expect(text).toContain("Usa &amp;lt; tal cual, &lt;b&gt;negrita&lt;/b&gt;, a &lt; b &amp; c");
+    expect(JSON.stringify(blocks)).toContain(JSON.stringify(context).slice(1, -1));
+  });
+
+  it("cuts only the preview past Slack's markdown block limit, saying so; text keeps the whole body", () => {
+    const context = "x".repeat(13_000);
+    const { text, blocks } = draftMessage({
+      draft: { ...draft, context },
+      repo: "acme/foody",
+      language: "es",
+      origin,
+      version: 1,
+    });
+
+    const preview = blocks.find((b) => b.type === "markdown") as { text: string };
+    expect(preview.text.length).toBeLessThanOrEqual(12_000);
+    expect(preview.text).toContain(strings.previewTruncated);
+    expect(text).toContain(context);
+  });
+
   it("says so in the preview when the repo is not known yet", () => {
     const { blocks, metadata } = draftMessage({
       draft,
@@ -148,6 +180,16 @@ Origen: ${origin}`);
 
     expect(JSON.stringify(blocks)).toContain("sin definir");
     expect(metadata.event_payload.repo).toBe("");
+  });
+});
+
+describe("bodyFromSlack", () => {
+  it("undoes Slack's escaping and its link rewriting exactly", () => {
+    expect(
+      bodyFromSlack(
+        "Usa &amp;lt; y &lt;b&gt;, ver <https://acme.dev/x?a=1&amp;b=2> o <http://acme.dev|acme.dev>; a &lt; b &amp; c",
+      ),
+    ).toBe("Usa &lt; y <b>, ver https://acme.dev/x?a=1&b=2 o acme.dev; a < b & c");
   });
 });
 

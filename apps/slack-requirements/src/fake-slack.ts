@@ -76,7 +76,7 @@ export class FakeSlack implements SlackPort {
     this.thread(msg.channel, ts).push({
       ts,
       botId: this.botId,
-      text: msg.text,
+      text: asStored(msg.text),
       ...(msg.metadata ? { metadata: readBack(msg.metadata) } : {}),
     });
     return { ts };
@@ -96,7 +96,7 @@ export class FakeSlack implements SlackPort {
       ts,
       threadTs: msg.threadTs,
       botId: this.botId,
-      text: msg.text,
+      text: asStored(msg.text),
       ...(msg.metadata ? { metadata: readBack(msg.metadata) } : {}),
     });
     if (msg.blocks) this.blocksByTs.set(ts, msg.blocks);
@@ -113,7 +113,7 @@ export class FakeSlack implements SlackPort {
       if (!key.startsWith(`${msg.channel}:`)) continue;
       const found = messages.find((m) => m.ts === msg.ts);
       if (!found) continue;
-      found.text = msg.text;
+      found.text = asStored(msg.text);
       if (msg.metadata) found.metadata = readBack(msg.metadata);
       this.blocksByTs.set(msg.ts, msg.blocks);
       return;
@@ -134,6 +134,11 @@ export class FakeSlack implements SlackPort {
     }
     return messages;
   }
+}
+
+/** Text as Slack stores it: a bare URL becomes `<url>`; links already in `<…>` stay as they are. */
+function asStored(text: string): string {
+  return text.replace(/(^|[^<|])(https?:\/\/[^\s<>|]+)/g, "$1<$2>");
 }
 
 function readBack(metadata: NonNullable<OutgoingMessage["metadata"]>) {

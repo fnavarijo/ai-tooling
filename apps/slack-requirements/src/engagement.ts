@@ -15,6 +15,7 @@ import { createRepoAllowlist } from "./allowlist.js";
 import { config } from "./config.js";
 import { toConversation } from "./conversation.js";
 import {
+  bodyFromSlack,
   closedDraftBlocks,
   DRAFT_EVENT_TYPE,
   type DraftState,
@@ -279,7 +280,7 @@ export function createEngagement(deps: EngagementDeps) {
       ts: message.ts,
       // Written back exactly as Slack returned it, still escaped.
       text: message.text,
-      blocks: closedDraftBlocks(closed, unescapeSlack(message.text), note),
+      blocks: closedDraftBlocks(closed, bodyFromSlack(message.text), note),
       metadata: { event_type: DRAFT_EVENT_TYPE, event_payload: closed },
     });
   }
@@ -295,7 +296,7 @@ export function createEngagement(deps: EngagementDeps) {
       channel,
       ts: message.ts,
       text: message.text,
-      blocks: openDraftBlocks(open, unescapeSlack(message.text)),
+      blocks: openDraftBlocks(open, bodyFromSlack(message.text)),
       metadata: { event_type: DRAFT_EVENT_TYPE, event_payload: open },
     });
   }
@@ -431,7 +432,7 @@ export function createEngagement(deps: EngagementDeps) {
           issue = await github.createIssue({
             repo,
             title: state.title,
-            body: unescapeSlack(message.text),
+            body: bodyFromSlack(message.text),
             labels: [REQUIREMENTS_LABEL.name],
           });
         } catch (error) {
@@ -484,7 +485,7 @@ const REQUIREMENTS_LABEL = {
 function withDraftsSpelledOut(thread: ThreadMessage[], botId: string): ThreadMessage[] {
   return thread.map((m) => {
     const state = ourDraft(m, botId);
-    return state ? { ...m, text: draftForModel(state, unescapeSlack(m.text)) } : m;
+    return state ? { ...m, text: draftForModel(state, bodyFromSlack(m.text)) } : m;
   });
 }
 
@@ -496,11 +497,6 @@ function withOpeningsAsUser(thread: ThreadMessage[], botId: string): ThreadMessa
     if (typeof user !== "string" || typeof text !== "string") return m;
     return { ts: m.ts, user, text };
   });
-}
-
-/** Undoes Slack's escaping of `&`, `<` and `>` in message text. */
-function unescapeSlack(text: string): string {
-  return text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 }
 
 /** Slack may not return a just-posted message yet; make sure the one we are answering is there. */

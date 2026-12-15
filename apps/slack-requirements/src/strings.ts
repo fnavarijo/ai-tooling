@@ -9,6 +9,8 @@ export const strings = {
   labelDescription: "Requisito redactado desde Slack",
   genericError: "Algo falló, intenta de nuevo.",
   draftHeading: "Borrador del ticket",
+  previewTruncated:
+    "Vista previa recortada por su longitud; el ticket se crea con el texto completo.",
   repoLabel: "Repo",
   repoUnknown: "sin definir",
   createButton: "Crear",

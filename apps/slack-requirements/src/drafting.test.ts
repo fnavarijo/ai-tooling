@@ -113,6 +113,38 @@ describe("drafting", () => {
     expect(JSON.stringify(posted?.blocks)).toContain("acme/foody");
   });
 
+  it("files the body exactly as drafted, through Slack's escaping and link rewriting", async () => {
+    const { slack, llm, github, engagement } = await grillingThread();
+    const context =
+      "Usa &lt; tal cual, <b>negrita</b>, ver https://acme.dev/pedidos?a=1&b=2 y a < b & c";
+    llm.callToolNext("propose_draft", { ...draft, context });
+    await engagement.onMessage(userSays(slack, "C1", "100.1", "100.3", "listo"));
+
+    await engagement.onCreate({
+      channel: "C1",
+      messageTs: "9000.000002",
+      threadTs: "100.1",
+      user: "U_ANA",
+    });
+
+    const body = github.issues[0]?.body;
+    expect(body?.startsWith(`## Contexto / Problema\n${context}\n`)).toBe(true);
+    expect(body).toMatch(/\n---\nOrigen: https:\/\/example\.slack\.com\/archives\/C1\/p1001$/);
+  });
+
+  it("shows Claude a later draft's body exactly as drafted", async () => {
+    const { slack, llm, engagement } = await grillingThread();
+    const context = "Ver https://acme.dev y a < b & c";
+    llm.callToolNext("propose_draft", { ...draft, context });
+    await engagement.onMessage(userSays(slack, "C1", "100.1", "100.3", "listo"));
+
+    await engagement.onMessage(userSays(slack, "C1", "100.1", "100.5", "una duda"));
+
+    const sent = String(llm.requests.at(-1)?.messages.at(-2)?.content);
+    expect(sent).toContain(context);
+    expect(sent).toContain("Origen: https://example.slack.com/archives/C1/p1001");
+  });
+
   it("uses the model's repo where the channel has no default, and the repo's issue language", async () => {
     const { slack, llm, engagement } = await grillingThread("D9");
     llm.callToolNext("propose_draft", { ...draft, repo: "acme/docs" });
@@ -309,7 +341,8 @@ describe("drafting", () => {
           },
         },
       });
-      expect(update?.text).toBe(slack.posted[1]?.text);
+      // Written back as Slack returned it: escaped, with the origin link rewritten.
+      expect(update?.text).toContain("Origen: <https://example.slack.com/archives/C1/p1001>");
       expect(update?.blocks.some((b) => b.type === "actions")).toBe(false);
       expect(JSON.stringify(update?.blocks)).toContain(strings.cancelledNote("U_LUIS"));
       expect(slack.posted.at(-1)).toEqual({
