@@ -507,6 +507,17 @@ describe("drafting", () => {
       expect(JSON.stringify(update?.blocks)).toContain(strings.supersededNote(2));
     });
 
+    it("keeps the new draft, without an error, when marking the older one superseded fails", async () => {
+      const ctx = await draftedThread();
+      ctx.slack.failUpdate = (msg) => msg.metadata?.event_payload.status === "superseded";
+      ctx.llm.callToolNext("propose_draft", { ...draft, title: "Exportar pedidos a Excel" });
+
+      const posted = await revise(ctx, ctx.draftTs, "que sea Excel", "100.5");
+
+      expect(posted?.metadata?.event_payload).toMatchObject({ status: "draft", version: 2 });
+      expect(ctx.slack.posted.map((p) => p.text)).not.toContain(strings.genericError);
+    });
+
     it("ignores Revisar and Cancelar on a replaced draft", async () => {
       const ctx = await draftedThread();
       ctx.llm.callToolNext("propose_draft", { ...draft, title: "Exportar pedidos a Excel" });

@@ -170,6 +170,37 @@ describe("Crear", () => {
     expect(slack.posted).toHaveLength(0);
   });
 
+  it("acts only on the newest draft, even if an older one was never marked superseded", async () => {
+    const ctx = draftedThread();
+    ctx.slack.seed("C1", "100.1", {
+      ts: "100.7",
+      botId: BOT_ID,
+      text: "## Contexto / Problema\nVersión nueva.",
+      metadata: {
+        eventType: DRAFT_EVENT_TYPE,
+        payload: {
+          status: "draft",
+          repo: "acme/foody",
+          language: "es",
+          title: "Exportar pedidos a Excel",
+          version: 2,
+        },
+      },
+    });
+
+    await ctx.engagement.onCreate(click);
+    await ctx.engagement.onRevise(click);
+    await ctx.engagement.onCancel(click);
+
+    expect(ctx.github.issues).toHaveLength(0);
+    expect(ctx.slack.posted).toHaveLength(0);
+    expect(ctx.slack.updated).toHaveLength(0);
+
+    await ctx.engagement.onCreate({ ...click, messageTs: "100.7" });
+
+    expect(ctx.github.issues.map((i) => i.title)).toEqual(["Exportar pedidos a Excel"]);
+  });
+
   it("ignores clicks on messages that are not the bot's drafts", async () => {
     const { github, engagement } = draftedThread();
 

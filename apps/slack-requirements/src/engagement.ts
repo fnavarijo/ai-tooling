@@ -235,7 +235,7 @@ export function createEngagement(deps: EngagementDeps) {
       });
       await slack.postInThread({ channel, threadTs, ...message });
       engaged.add(threadId);
-      await supersedeOlderDrafts(channel, thread, message.metadata.event_payload.version);
+      await supersedeOlderDrafts(channel, threadTs, thread, message.metadata.event_payload.version);
       return;
     }
     if (result.outcome !== "reply") throw new Error(`model turn ended with ${result.outcome}`);
@@ -244,12 +244,24 @@ export function createEngagement(deps: EngagementDeps) {
     engaged.add(threadId);
   }
 
-  /** Marks the thread's earlier open drafts superseded and removes their buttons: only the newest can be filed. */
-  async function supersedeOlderDrafts(channel: string, thread: ThreadMessage[], version: number) {
+  /**
+   * Marks the thread's earlier open drafts superseded and removes their buttons. Best effort:
+   * the buttons act only on the newest draft anyway, so a failure here is logged, not shown.
+   */
+  async function supersedeOlderDrafts(
+    channel: string,
+    threadTs: string,
+    thread: ThreadMessage[],
+    version: number,
+  ) {
     for (const message of thread) {
       const state = ourDraft(message, botId);
       if (state?.status !== "draft") continue;
-      await closeDraft(channel, message, state, "superseded", strings.supersededNote(version));
+      try {
+        await closeDraft(channel, message, state, "superseded", strings.supersededNote(version));
+      } catch (error) {
+        log.error({ err: error, threadId: key(channel, threadTs) }, "failed to supersede draft");
+      }
     }
   }
 
@@ -317,9 +329,11 @@ export function createEngagement(deps: EngagementDeps) {
     const { channel, threadTs, user } = click;
     return inThread(channel, threadTs, async () => {
       const thread = await slack.readThread(channel, threadTs);
-      const message = thread.find((m) => m.ts === click.messageTs);
+      // Only the thread's newest draft is current, whatever an older one's metadata still says
+      // (marking it superseded may have failed).
+      const message = thread.findLast((m) => ourDraft(m, botId) !== undefined);
       const state = message && ourDraft(message, botId);
-      if (!message || state?.status !== "draft") return;
+      if (message?.ts !== click.messageTs || state?.status !== "draft") return;
       await handle({ channel, threadTs, user, thread, message, state });
     });
   }
