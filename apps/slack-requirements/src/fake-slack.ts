@@ -33,18 +33,17 @@ export class FakeSlack implements SlackPort {
     this.thread(channel, threadTs).push({ ...message, threadTs });
   }
 
+  /** When set, the next read throws this error instead of reading. */
+  failNextRead: Error | undefined;
+
   async readThread(channel: string, threadTs: string): Promise<ThreadMessage[]> {
     this.threadReads.push(`${channel}:${threadTs}`);
-    return structuredClone(this.thread(channel, threadTs));
-  }
-
-  async readMessage(channel: string, ts: string): Promise<ThreadMessage | undefined> {
-    for (const [key, messages] of this.threads) {
-      if (!key.startsWith(`${channel}:`)) continue;
-      const found = messages.find((m) => m.ts === ts);
-      if (found) return structuredClone(found);
+    if (this.failNextRead) {
+      const error = this.failNextRead;
+      this.failNextRead = undefined;
+      throw error;
     }
-    return undefined;
+    return structuredClone(this.thread(channel, threadTs));
   }
 
   /** The blocks a message currently shows. */

@@ -34,8 +34,6 @@ export interface OutgoingMessage {
 /** The only Slack operations the app logic depends on. */
 export interface SlackPort {
   readThread(channel: string, threadTs: string): Promise<ThreadMessage[]>;
-  /** One message by ts, including thread replies; undefined if it is gone. */
-  readMessage(channel: string, ts: string): Promise<ThreadMessage | undefined>;
   /** Posts a new top-level message, e.g. the parent of a thread the bot starts itself. */
   postMessage(msg: OutgoingMessage): Promise<{ ts: string }>;
   postInThread(msg: OutgoingMessage & { threadTs: string }): Promise<{ ts: string }>;

@@ -54,7 +54,7 @@ function draftedThread(state: Partial<DraftState> = {}) {
   return ctx;
 }
 
-const click = { channel: "C1", messageTs: DRAFT_TS, user: "U_LUIS" };
+const click = { channel: "C1", messageTs: DRAFT_TS, threadTs: "100.1", user: "U_LUIS" };
 
 describe("Crear", () => {
   it("files the draft in its repo with the requirements label and no assignee", async () => {
@@ -218,6 +218,25 @@ describe("Crear", () => {
 
     expect(github.issues.map((i) => i.repo)).toEqual(["acme/new"]);
   });
+
+  it.each([
+    ["Crear", "onCreate"],
+    ["Revisar", "onRevise"],
+    ["Cancelar", "onCancel"],
+  ] as const)(
+    "shows the Spanish error in the thread when %s cannot read Slack",
+    async (_, handler) => {
+      const { slack, github, engagement } = draftedThread();
+      slack.failNextRead = new Error("slack_webapi_platform_error: ratelimited");
+
+      await engagement[handler](click);
+
+      expect(github.issues).toHaveLength(0);
+      expect(slack.posted).toEqual([
+        { channel: "C1", threadTs: "100.1", text: strings.genericError },
+      ]);
+    },
+  );
 
   it("apologises and keeps the draft open when GitHub fails, so Crear can be retried", async () => {
     const { slack, github, engagement } = draftedThread();

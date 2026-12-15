@@ -94,6 +94,8 @@ export const OPENING_EVENT_TYPE = "requirements_opening";
 export interface DraftClick {
   channel: string;
   messageTs: string;
+  /** The thread the clicked message is in, from the click payload. */
+  threadTs: string;
   user: string;
 }
 
@@ -282,23 +284,21 @@ export function createEngagement(deps: EngagementDeps) {
   }
 
   /**
-   * Shared start of every draft button: finds the clicked message, then, in the thread's queue,
-   * re-reads the thread (an earlier click may have closed the draft meanwhile) and runs `handle`
-   * only for one of our drafts that is still open.
+   * Shared start of every draft button: in the thread's queue (so a failed read is reported in
+   * the thread), reads the thread, which also shows whether an earlier click closed the draft
+   * meanwhile, and runs `handle` only for one of our drafts that is still open.
    */
-  async function onDraftClick(
+  function onDraftClick(
     click: DraftClick,
     handle: (draft: OpenDraft) => Promise<void>,
   ): Promise<void> {
-    const found = await slack.readMessage(click.channel, click.messageTs);
-    if (!found || found.botId !== botId || !found.threadTs) return;
-    const { threadTs } = found;
-    return inThread(click.channel, threadTs, async () => {
-      const thread = await slack.readThread(click.channel, threadTs);
+    const { channel, threadTs, user } = click;
+    return inThread(channel, threadTs, async () => {
+      const thread = await slack.readThread(channel, threadTs);
       const message = thread.find((m) => m.ts === click.messageTs);
       const state = message && ourDraft(message, botId);
       if (!message || state?.status !== "draft") return;
-      await handle({ channel: click.channel, threadTs, user: click.user, thread, message, state });
+      await handle({ channel, threadTs, user, thread, message, state });
     });
   }
 
