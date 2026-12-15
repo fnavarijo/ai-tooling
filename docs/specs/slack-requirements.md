@@ -2,7 +2,7 @@
 
 A Slack bot that grills a user about a requirement, in a thread, until the requirement is unambiguous, then files it as a single GitHub issue an implementer (human or AI coding agent) can act on without reading the conversation.
 
-Status: agreed design, v1. In progress: thread engagement (from mentions, DMs and `/requirements`), grilling replies, the draft preview, *Revisar*, *Cancelar*, *Crear* (filing), the repo allowlist and per-repo issue language are implemented. *Crear* on a draft without a repo files nothing and asks for one.
+Status: v1 implemented on the `spec/slack-requirements` branch and verified with fakes (unit tests, CI, Docker build). Live verification against real Slack, GitHub App, Anthropic and Railway is still pending.
 
 ## Goals
 
