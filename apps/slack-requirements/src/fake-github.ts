@@ -32,7 +32,11 @@ export class FakeGithub implements GithubClient {
     this.createdLabels.push({ repo, label });
   }
 
+  /** Called at the start of every `createIssue`, to observe what happened before it. */
+  beforeCreate: (() => void) | undefined;
+
   async createIssue(issue: NewIssue): Promise<CreatedIssue> {
+    this.beforeCreate?.();
     if (this.failNextCreate) {
       const error = this.failNextCreate;
       this.failNextCreate = undefined;

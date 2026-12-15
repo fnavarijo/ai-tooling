@@ -15,6 +15,7 @@ export const strings = {
   reviseButton: "Revisar",
   cancelButton: "Cancelar",
   cancelledNote: (user: string) => `Cancelado por <@${user}>.`,
+  filingNote: "Creando el ticket…",
   revisePrompt: (user: string) =>
     `<@${user}> ¿Qué quieres cambiar del borrador? Respóndeme en este hilo y te muestro la versión nueva.`,
   supersededNote: (version: number) => `Reemplazado por la versión ${version}.`,

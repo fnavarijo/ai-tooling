@@ -129,8 +129,11 @@ function renderBody(draft: DraftInput, language: IssueLanguage, origin: string):
   return `${sections.join("\n\n")}\n\n---\n${h.origin}: ${origin}`;
 }
 
-/** `superseded`: a newer draft in the thread replaced this one; only the newest open draft can be filed. */
-export type DraftStatus = "draft" | "superseded" | "filed" | "cancelled";
+/**
+ * `superseded`: a newer draft in the thread replaced this one; only the newest open draft can be filed.
+ * `filing`: Crear is creating the issue; the buttons are gone, so no click can file it twice.
+ */
+export type DraftStatus = "draft" | "filing" | "superseded" | "filed" | "cancelled";
 
 /** The flat draft state kept in the draft message's metadata. */
 // A type alias rather than an interface, so it fits Slack's flat metadata payload type.
@@ -171,13 +174,22 @@ export function draftMessage(params: {
   };
   return {
     text,
-    blocks: [
-      ...previewBlocks(state, text),
-      ...(note ? [noteBlock(note)] : []),
-      actionsBlock(version),
-    ],
+    blocks: openDraftBlocks(state, text, note),
     metadata: { event_type: DRAFT_EVENT_TYPE, event_payload: state },
   };
+}
+
+/** The preview of an open draft, with an optional note and the Crear, Revisar and Cancelar buttons. */
+export function openDraftBlocks(
+  state: DraftState,
+  text: string,
+  note?: string,
+): types.KnownBlock[] {
+  return [
+    ...previewBlocks(state, text),
+    ...(note ? [noteBlock(note)] : []),
+    actionsBlock(state.version),
+  ];
 }
 
 /** The preview without buttons, with a closing note, for a draft that is no longer open. */
@@ -236,7 +248,7 @@ export function draftForModel(state: DraftState, body: string): string {
 }
 
 const draftStateSchema = z.object({
-  status: z.enum(["draft", "superseded", "filed", "cancelled"]),
+  status: z.enum(["draft", "filing", "superseded", "filed", "cancelled"]),
   repo: z.string(),
   language: z.enum(["es", "en"]),
   title: z.string(),

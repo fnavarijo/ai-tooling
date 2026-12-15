@@ -244,7 +244,9 @@ describe("Crear", () => {
 
     await engagement.onCreate(click);
 
-    expect(slack.updated).toHaveLength(0);
+    const statuses = slack.updated.map((u) => u.metadata?.event_payload.status);
+    expect(statuses).toEqual(["filing", "draft"]);
+    expect(slack.updated.at(-1)?.blocks.some((b) => b.type === "actions")).toBe(true);
     expect(slack.posted).toEqual([
       { channel: "C1", threadTs: "100.1", text: strings.genericError },
     ]);
@@ -253,5 +255,35 @@ describe("Crear", () => {
 
     expect(github.issues).toHaveLength(1);
     expect(slack.updated.at(-1)?.metadata?.event_payload.status).toBe("filed");
+  });
+
+  it("marks the draft filing, without buttons, before it creates the issue", async () => {
+    const { slack, github, engagement } = draftedThread();
+    let statusWhileFiling: unknown;
+    let buttonsWhileFiling: boolean | undefined;
+    github.beforeCreate = () => {
+      statusWhileFiling = slack.updated.at(-1)?.metadata?.event_payload.status;
+      buttonsWhileFiling = slack.blocksOf(DRAFT_TS)?.some((b) => b.type === "actions");
+    };
+
+    await engagement.onCreate(click);
+
+    expect(statusWhileFiling).toBe("filing");
+    expect(buttonsWhileFiling).toBe(false);
+    expect(slack.updated.map((u) => u.metadata?.event_payload.status)).toEqual(["filing", "filed"]);
+  });
+
+  it("still replies with the link when marking the draft filed fails, and never files it twice", async () => {
+    const { slack, github, engagement } = draftedThread();
+    slack.failUpdate = (msg) => msg.metadata?.event_payload.status === "filed";
+
+    await engagement.onCreate(click);
+    await engagement.onCreate(click);
+
+    const url = "https://github.com/acme/foody/issues/1";
+    expect(github.issues).toHaveLength(1);
+    expect(slack.posted).toEqual([
+      { channel: "C1", threadTs: "100.1", text: strings.filedReply(url, 1) },
+    ]);
   });
 });

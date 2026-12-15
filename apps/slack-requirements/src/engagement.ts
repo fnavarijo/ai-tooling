@@ -1,4 +1,9 @@
-import { createResearchTools, type GithubClient, type GithubReader } from "@ai-tooling/github";
+import {
+  type CreatedIssue,
+  createResearchTools,
+  type GithubClient,
+  type GithubReader,
+} from "@ai-tooling/github";
 import {
   type Effort,
   type LlmClient,
@@ -15,6 +20,7 @@ import {
   type DraftState,
   draftForModel,
   draftMessage,
+  openDraftBlocks,
   ourDraft,
   parseDraftInput,
   proposeDraftTool,
@@ -266,6 +272,22 @@ export function createEngagement(deps: EngagementDeps) {
     });
   }
 
+  /** Puts a draft back to `draft` with its buttons, e.g. after filing it failed. */
+  async function reopenDraft(
+    channel: string,
+    message: ThreadMessage,
+    state: DraftState,
+  ): Promise<void> {
+    const open: DraftState = { ...state, status: "draft" };
+    await slack.updateMessage({
+      channel,
+      ts: message.ts,
+      text: message.text,
+      blocks: openDraftBlocks(open, unescapeSlack(message.text)),
+      metadata: { event_type: DRAFT_EVENT_TYPE, event_payload: open },
+    });
+  }
+
   /** Runs `task` after earlier work in the same thread; on failure, logs and apologises in the thread. */
   function inThread(channel: string, threadTs: string, task: () => Promise<void>): Promise<void> {
     const threadId = key(channel, threadTs);
@@ -382,16 +404,28 @@ export function createEngagement(deps: EngagementDeps) {
           await slack.postInThread({ channel, threadTs, text });
           return;
         }
-        const body = unescapeSlack(message.text);
-        await github.ensureLabel(repo, REQUIREMENTS_LABEL);
-        const issue = await github.createIssue({
-          repo,
-          title: state.title,
-          body,
-          labels: [REQUIREMENTS_LABEL.name],
-        });
-        const note = strings.filedNote(user, issue.url, issue.number);
-        await closeDraft(channel, message, state, "filed", note);
+        // Out of `draft` before GitHub is touched: no later click can file it a second time.
+        await closeDraft(channel, message, state, "filing", strings.filingNote);
+        let issue: CreatedIssue;
+        try {
+          await github.ensureLabel(repo, REQUIREMENTS_LABEL);
+          issue = await github.createIssue({
+            repo,
+            title: state.title,
+            body: unescapeSlack(message.text),
+            labels: [REQUIREMENTS_LABEL.name],
+          });
+        } catch (error) {
+          await reopenDraft(channel, message, state);
+          throw error;
+        }
+        try {
+          const note = strings.filedNote(user, issue.url, issue.number);
+          await closeDraft(channel, message, state, "filed", note);
+        } catch (error) {
+          // The issue exists and the draft is out of `draft`: the link below still matters most.
+          log.error({ err: error, threadId: key(channel, threadTs) }, "failed to mark draft filed");
+        }
         await slack.postInThread({
           channel,
           threadTs,

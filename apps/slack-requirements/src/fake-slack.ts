@@ -103,7 +103,11 @@ export class FakeSlack implements SlackPort {
     return { ts };
   }
 
+  /** When set, updates it returns true for throw instead of updating. */
+  failUpdate: ((msg: UpdatedMessage) => boolean) | undefined;
+
   async updateMessage(msg: UpdatedMessage): Promise<void> {
+    if (this.failUpdate?.(msg)) throw new Error(`slack_webapi_platform_error: ${msg.ts}`);
     this.updated.push(msg);
     for (const [key, messages] of this.threads) {
       if (!key.startsWith(`${msg.channel}:`)) continue;
