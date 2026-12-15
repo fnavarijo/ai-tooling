@@ -141,8 +141,9 @@ export function createEngagement(deps: EngagementDeps) {
       const state = ourDraft(m, botId);
       return state ? [state] : [];
     });
-  const isClosed = (thread: ThreadMessage[]) =>
-    draftsIn(thread).some((d) => d.status === "filed" || d.status === "cancelled");
+  // `filing` closes too: a draft stuck there may already be an issue (its final update failed).
+  const closing: ReadonlySet<DraftState["status"]> = new Set(["filing", "filed", "cancelled"]);
+  const isClosed = (thread: ThreadMessage[]) => draftsIn(thread).some((d) => closing.has(d.status));
 
   /**
    * Reads the thread, asks Claude for the next reply or a draft, and posts it. In a closed

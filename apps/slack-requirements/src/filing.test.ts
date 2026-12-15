@@ -317,4 +317,22 @@ describe("Crear", () => {
       { channel: "C1", threadTs: "100.1", text: strings.filedReply(url, 1, false) },
     ]);
   });
+
+  it("treats a draft stuck in filing as closing the thread, so no new draft can be filed there", async () => {
+    const { slack, llm, engagement } = draftedThread();
+    slack.failUpdate = (msg) => msg.metadata?.event_payload.status === "filed";
+    await engagement.onCreate(click);
+    const posts = slack.posted.length;
+
+    slack.seed("C1", "100.1", { ts: "100.9", user: "U_ANA", text: "gracias" });
+    await engagement.onMessage({ channel: "C1", threadTs: "100.1", ts: "100.9", text: "gracias" });
+    expect(slack.posted).toHaveLength(posts);
+
+    const mention = `<@${BOT_USER_ID}> otra cosa`;
+    slack.seed("C1", "100.1", { ts: "101.0", user: "U_ANA", text: mention });
+    await engagement.onMention({ channel: "C1", threadTs: "100.1", ts: "101.0", text: mention });
+
+    expect(llm.requests).toHaveLength(0);
+    expect(slack.posted.slice(posts).map((p) => p.text)).toEqual([strings.threadClosed(false)]);
+  });
 });
