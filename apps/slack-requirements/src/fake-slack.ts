@@ -33,18 +33,17 @@ export class FakeSlack implements SlackPort {
     this.thread(channel, threadTs).push({ ...message, threadTs });
   }
 
+  /** When set, the next read throws this error instead of reading. */
+  failNextRead: Error | undefined;
+
   async readThread(channel: string, threadTs: string): Promise<ThreadMessage[]> {
     this.threadReads.push(`${channel}:${threadTs}`);
-    return structuredClone(this.thread(channel, threadTs));
-  }
-
-  async readMessage(channel: string, ts: string): Promise<ThreadMessage | undefined> {
-    for (const [key, messages] of this.threads) {
-      if (!key.startsWith(`${channel}:`)) continue;
-      const found = messages.find((m) => m.ts === ts);
-      if (found) return structuredClone(found);
+    if (this.failNextRead) {
+      const error = this.failNextRead;
+      this.failNextRead = undefined;
+      throw error;
     }
-    return undefined;
+    return structuredClone(this.thread(channel, threadTs));
   }
 
   /** The blocks a message currently shows. */
@@ -77,7 +76,7 @@ export class FakeSlack implements SlackPort {
     this.thread(msg.channel, ts).push({
       ts,
       botId: this.botId,
-      text: msg.text,
+      text: asStored(msg.text),
       ...(msg.metadata ? { metadata: readBack(msg.metadata) } : {}),
     });
     return { ts };
@@ -97,20 +96,24 @@ export class FakeSlack implements SlackPort {
       ts,
       threadTs: msg.threadTs,
       botId: this.botId,
-      text: msg.text,
+      text: asStored(msg.text),
       ...(msg.metadata ? { metadata: readBack(msg.metadata) } : {}),
     });
     if (msg.blocks) this.blocksByTs.set(ts, msg.blocks);
     return { ts };
   }
 
+  /** When set, updates it returns true for throw instead of updating. */
+  failUpdate: ((msg: UpdatedMessage) => boolean) | undefined;
+
   async updateMessage(msg: UpdatedMessage): Promise<void> {
+    if (this.failUpdate?.(msg)) throw new Error(`slack_webapi_platform_error: ${msg.ts}`);
     this.updated.push(msg);
     for (const [key, messages] of this.threads) {
       if (!key.startsWith(`${msg.channel}:`)) continue;
       const found = messages.find((m) => m.ts === msg.ts);
       if (!found) continue;
-      found.text = msg.text;
+      found.text = asStored(msg.text);
       if (msg.metadata) found.metadata = readBack(msg.metadata);
       this.blocksByTs.set(msg.ts, msg.blocks);
       return;
@@ -131,6 +134,11 @@ export class FakeSlack implements SlackPort {
     }
     return messages;
   }
+}
+
+/** Text as Slack stores it: a bare URL becomes `<url>`; links already in `<…>` stay as they are. */
+function asStored(text: string): string {
+  return text.replace(/(^|[^<|])(https?:\/\/[^\s<>|]+)/g, "$1<$2>");
 }
 
 function readBack(metadata: NonNullable<OutgoingMessage["metadata"]>) {

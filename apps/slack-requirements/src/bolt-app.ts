@@ -9,6 +9,7 @@ import { App, type BlockAction, LogLevel } from "@slack/bolt";
 import type { Logger } from "pino";
 import { config } from "./config.js";
 import { DRAFT_ACTIONS, proposeDraftTool } from "./draft.js";
+import { toDraftClick } from "./draft-click.js";
 import { createEngagement } from "./engagement.js";
 import type { Env } from "./env.js";
 import { createSlackWebAdapter } from "./slack-web-adapter.js";
@@ -49,33 +50,17 @@ export async function createBoltApp(env: Env, logger: Logger): Promise<App> {
   });
 
   // Buttons must be acked within 3 seconds even in Socket Mode; the slow work comes after.
-  app.action(DRAFT_ACTIONS.cancel, async ({ ack, body }) => {
-    await ack();
-    const click = body as BlockAction;
-    await engagement.onCancel({
-      channel: click.container.channel_id,
-      messageTs: click.container.message_ts,
-      user: click.user.id,
+  const buttons = [
+    [DRAFT_ACTIONS.create, engagement.onCreate],
+    [DRAFT_ACTIONS.revise, engagement.onRevise],
+    [DRAFT_ACTIONS.cancel, engagement.onCancel],
+  ] as const;
+  for (const [actionId, handle] of buttons) {
+    app.action(actionId, async ({ ack, body }) => {
+      await ack();
+      await handle(toDraftClick(body as BlockAction));
     });
-  });
-  app.action(DRAFT_ACTIONS.create, async ({ ack, body }) => {
-    await ack();
-    const click = body as BlockAction;
-    await engagement.onCreate({
-      channel: click.container.channel_id,
-      messageTs: click.container.message_ts,
-      user: click.user.id,
-    });
-  });
-  app.action(DRAFT_ACTIONS.revise, async ({ ack, body }) => {
-    await ack();
-    const click = body as BlockAction;
-    await engagement.onRevise({
-      channel: click.container.channel_id,
-      messageTs: click.container.message_ts,
-      user: click.user.id,
-    });
-  });
+  }
 
   // Commands must be acked within 3 seconds too; an empty request just gets the usage, privately.
   app.command("/requirements", async ({ ack, command, respond }) => {

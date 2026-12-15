@@ -26,7 +26,7 @@ function setup(slack = new FakeSlack(BOT_ID), github = new FakeGithub()) {
       languages: { "acme/docs": "en" },
     },
   });
-  return { slack, llm, engagement };
+  return { slack, llm, github, engagement };
 }
 
 function userSays(slack: FakeSlack, channel: string, threadTs: string, ts: string, text: string) {
@@ -111,6 +111,38 @@ describe("drafting", () => {
       },
     });
     expect(JSON.stringify(posted?.blocks)).toContain("acme/foody");
+  });
+
+  it("files the body exactly as drafted, through Slack's escaping and link rewriting", async () => {
+    const { slack, llm, github, engagement } = await grillingThread();
+    const context =
+      "Usa &lt; tal cual, <b>negrita</b>, ver https://acme.dev/pedidos?a=1&b=2 y a < b & c";
+    llm.callToolNext("propose_draft", { ...draft, context });
+    await engagement.onMessage(userSays(slack, "C1", "100.1", "100.3", "listo"));
+
+    await engagement.onCreate({
+      channel: "C1",
+      messageTs: "9000.000002",
+      threadTs: "100.1",
+      user: "U_ANA",
+    });
+
+    const body = github.issues[0]?.body;
+    expect(body?.startsWith(`## Contexto / Problema\n${context}\n`)).toBe(true);
+    expect(body).toMatch(/\n---\nOrigen: https:\/\/example\.slack\.com\/archives\/C1\/p1001$/);
+  });
+
+  it("shows Claude a later draft's body exactly as drafted", async () => {
+    const { slack, llm, engagement } = await grillingThread();
+    const context = "Ver https://acme.dev y a < b & c";
+    llm.callToolNext("propose_draft", { ...draft, context });
+    await engagement.onMessage(userSays(slack, "C1", "100.1", "100.3", "listo"));
+
+    await engagement.onMessage(userSays(slack, "C1", "100.1", "100.5", "una duda"));
+
+    const sent = String(llm.requests.at(-1)?.messages.at(-2)?.content);
+    expect(sent).toContain(context);
+    expect(sent).toContain("Origen: https://example.slack.com/archives/C1/p1001");
   });
 
   it("uses the model's repo where the channel has no default, and the repo's issue language", async () => {
@@ -287,7 +319,12 @@ describe("drafting", () => {
     it("marks the draft cancelled, removes its buttons and acknowledges in the thread", async () => {
       const { slack, engagement, draftTs } = await draftedThread();
 
-      await engagement.onCancel({ channel: "C1", messageTs: draftTs, user: "U_LUIS" });
+      await engagement.onCancel({
+        channel: "C1",
+        messageTs: draftTs,
+        threadTs: "100.1",
+        user: "U_LUIS",
+      });
 
       const update = slack.updated.at(-1);
       expect(update).toMatchObject({
@@ -304,44 +341,110 @@ describe("drafting", () => {
           },
         },
       });
-      expect(update?.text).toBe(slack.posted[1]?.text);
+      // Written back as Slack returned it: escaped, with the origin link rewritten.
+      expect(update?.text).toContain("Origen: <https://example.slack.com/archives/C1/p1001>");
       expect(update?.blocks.some((b) => b.type === "actions")).toBe(false);
       expect(JSON.stringify(update?.blocks)).toContain(strings.cancelledNote("U_LUIS"));
       expect(slack.posted.at(-1)).toEqual({
         channel: "C1",
         threadTs: "100.1",
-        text: strings.cancelledReply,
+        text: strings.cancelledReply(false),
       });
     });
 
-    it("stops engaging in the thread, even after a restart", async () => {
+    it("stops engaging in the thread, even after a restart; a mention gets one hint to start anew", async () => {
       const { slack, llm, engagement, draftTs } = await draftedThread();
-      await engagement.onCancel({ channel: "C1", messageTs: draftTs, user: "U_LUIS" });
+      await engagement.onCancel({
+        channel: "C1",
+        messageTs: draftTs,
+        threadTs: "100.1",
+        user: "U_LUIS",
+      });
       const posts = slack.posted.length;
       const calls = llm.requests.length;
 
       await engagement.onMessage(userSays(slack, "C1", "100.1", "100.9", "una cosa más"));
-      await engagement.onMention(
-        userSays(slack, "C1", "100.1", "101.0", `<@${BOT_USER_ID}> ¿sigues?`),
-      );
       const restarted = setup(slack);
       await restarted.engagement.onMessage(userSays(slack, "C1", "100.1", "101.1", "¿hola?"));
-
       expect(slack.posted).toHaveLength(posts);
+
+      await restarted.engagement.onMention(
+        userSays(slack, "C1", "100.1", "101.2", `<@${BOT_USER_ID}> ¿sigues?`),
+      );
+
+      expect(slack.posted.slice(posts)).toEqual([
+        { channel: "C1", threadTs: "100.1", text: strings.threadClosed(false) },
+      ]);
+      expect(strings.threadClosed(false)).toMatch(/mensaje nuevo/);
       expect(llm.requests).toHaveLength(calls);
       expect(restarted.llm.requests).toHaveLength(0);
     });
 
+    it("in a DM, closes without asking to be mentioned, and hints the same way on a later reply", async () => {
+      const ctx = setup();
+      await ctx.engagement.onMessage({
+        ...userSays(ctx.slack, "D9", "100.1", "100.1", "exportar"),
+        channelType: "im",
+      });
+      ctx.llm.callToolNext("propose_draft", { ...draft, repo: "acme/foody" });
+      await ctx.engagement.onMessage({
+        ...userSays(ctx.slack, "D9", "100.1", "100.3", "acme/foody"),
+        channelType: "im",
+      });
+      await ctx.engagement.onCancel({
+        channel: "D9",
+        messageTs: "9000.000002",
+        threadTs: "100.1",
+        user: "U_ANA",
+      });
+      await ctx.engagement.onMessage({
+        ...userSays(ctx.slack, "D9", "100.1", "100.5", "¿sigues?"),
+        channelType: "im",
+      });
+
+      expect(ctx.slack.posted.slice(-2).map((p) => p.text)).toEqual([
+        strings.cancelledReply(true),
+        strings.threadClosed(true),
+      ]);
+      for (const text of [
+        strings.cancelledReply(true),
+        strings.filedReply("https://github.com/acme/foody/issues/1", 1, true),
+        strings.threadClosed(true),
+      ]) {
+        expect(text).not.toMatch(/menci[oó]n/i);
+      }
+    });
+
     it("does nothing for a draft that is already closed or a message that is not a draft", async () => {
       const { slack, engagement, draftTs } = await draftedThread();
-      await engagement.onCancel({ channel: "C1", messageTs: draftTs, user: "U_LUIS" });
+      await engagement.onCancel({
+        channel: "C1",
+        messageTs: draftTs,
+        threadTs: "100.1",
+        user: "U_LUIS",
+      });
 
-      await engagement.onCancel({ channel: "C1", messageTs: draftTs, user: "U_LUIS" });
-      await engagement.onCancel({ channel: "C1", messageTs: "9000.000001", user: "U_LUIS" });
-      await engagement.onCancel({ channel: "C1", messageTs: "1.1", user: "U_LUIS" });
+      await engagement.onCancel({
+        channel: "C1",
+        messageTs: draftTs,
+        threadTs: "100.1",
+        user: "U_LUIS",
+      });
+      await engagement.onCancel({
+        channel: "C1",
+        messageTs: "9000.000001",
+        threadTs: "100.1",
+        user: "U_LUIS",
+      });
+      await engagement.onCancel({
+        channel: "C1",
+        messageTs: "1.1",
+        threadTs: "100.1",
+        user: "U_LUIS",
+      });
 
       expect(slack.updated).toHaveLength(1);
-      expect(slack.posted.filter((p) => p.text === strings.cancelledReply)).toHaveLength(1);
+      expect(slack.posted.filter((p) => p.text === strings.cancelledReply(false))).toHaveLength(1);
     });
   });
   describe("Revisar", () => {
@@ -361,7 +464,12 @@ describe("drafting", () => {
       change: string,
       ts: string,
     ) {
-      await ctx.engagement.onRevise({ channel: "C1", messageTs: draftTs, user: "U_LUIS" });
+      await ctx.engagement.onRevise({
+        channel: "C1",
+        messageTs: draftTs,
+        threadTs: "100.1",
+        user: "U_LUIS",
+      });
       await ctx.engagement.onMessage(userSays(ctx.slack, "C1", "100.1", ts, change));
       return ctx.slack.posted.at(-1);
     }
@@ -370,7 +478,12 @@ describe("drafting", () => {
       const { slack, llm, engagement, draftTs } = await draftedThread();
       const calls = llm.requests.length;
 
-      await engagement.onRevise({ channel: "C1", messageTs: draftTs, user: "U_LUIS" });
+      await engagement.onRevise({
+        channel: "C1",
+        messageTs: draftTs,
+        threadTs: "100.1",
+        user: "U_LUIS",
+      });
 
       expect(slack.posted.at(-1)).toMatchObject({
         channel: "C1",
@@ -422,7 +535,12 @@ describe("drafting", () => {
       await ctx.engagement.onMessage(userSays(ctx.slack, "D9", "100.1", "100.3", "listo"));
       ctx.llm.callToolNext("propose_draft", { ...draft, repo: "acme/docs" });
 
-      await ctx.engagement.onRevise({ channel: "D9", messageTs: "9000.000002", user: "U_ANA" });
+      await ctx.engagement.onRevise({
+        channel: "D9",
+        messageTs: "9000.000002",
+        threadTs: "100.1",
+        user: "U_ANA",
+      });
       await ctx.engagement.onMessage(
         userSays(ctx.slack, "D9", "100.1", "100.5", "es para acme/docs"),
       );
@@ -462,6 +580,17 @@ describe("drafting", () => {
       expect(JSON.stringify(update?.blocks)).toContain(strings.supersededNote(2));
     });
 
+    it("keeps the new draft, without an error, when marking the older one superseded fails", async () => {
+      const ctx = await draftedThread();
+      ctx.slack.failUpdate = (msg) => msg.metadata?.event_payload.status === "superseded";
+      ctx.llm.callToolNext("propose_draft", { ...draft, title: "Exportar pedidos a Excel" });
+
+      const posted = await revise(ctx, ctx.draftTs, "que sea Excel", "100.5");
+
+      expect(posted?.metadata?.event_payload).toMatchObject({ status: "draft", version: 2 });
+      expect(ctx.slack.posted.map((p) => p.text)).not.toContain(strings.genericError);
+    });
+
     it("ignores Revisar and Cancelar on a replaced draft", async () => {
       const ctx = await draftedThread();
       ctx.llm.callToolNext("propose_draft", { ...draft, title: "Exportar pedidos a Excel" });
@@ -469,8 +598,18 @@ describe("drafting", () => {
       const posts = ctx.slack.posted.length;
       const updates = ctx.slack.updated.length;
 
-      await ctx.engagement.onRevise({ channel: "C1", messageTs: ctx.draftTs, user: "U_LUIS" });
-      await ctx.engagement.onCancel({ channel: "C1", messageTs: ctx.draftTs, user: "U_LUIS" });
+      await ctx.engagement.onRevise({
+        channel: "C1",
+        messageTs: ctx.draftTs,
+        threadTs: "100.1",
+        user: "U_LUIS",
+      });
+      await ctx.engagement.onCancel({
+        channel: "C1",
+        messageTs: ctx.draftTs,
+        threadTs: "100.1",
+        user: "U_LUIS",
+      });
 
       expect(ctx.slack.posted).toHaveLength(posts);
       expect(ctx.slack.updated).toHaveLength(updates);
@@ -492,11 +631,48 @@ describe("drafting", () => {
       expect(JSON.stringify(ctx.llm.requests.at(-1)?.messages)).toContain("v2");
     });
 
+    it("refuses Crear while a revision is unanswered, asking for the change first", async () => {
+      const { slack, github, engagement, draftTs } = await draftedThread();
+      await engagement.onRevise({
+        channel: "C1",
+        messageTs: draftTs,
+        threadTs: "100.1",
+        user: "U_LUIS",
+      });
+      const updates = slack.updated.length;
+
+      await engagement.onCreate({
+        channel: "C1",
+        messageTs: draftTs,
+        threadTs: "100.1",
+        user: "U_ANA",
+      });
+
+      expect(github.issues).toHaveLength(0);
+      expect(slack.updated).toHaveLength(updates);
+      expect(slack.posted.at(-1)).toEqual({
+        channel: "C1",
+        threadTs: "100.1",
+        text: strings.answerRevisionFirst,
+      });
+      expect(strings.answerRevisionFirst).toMatch(/cambiar/);
+    });
+
     it("asks only once when Revisar is clicked twice", async () => {
       const { slack, engagement, draftTs } = await draftedThread();
 
-      await engagement.onRevise({ channel: "C1", messageTs: draftTs, user: "U_LUIS" });
-      await engagement.onRevise({ channel: "C1", messageTs: draftTs, user: "U_ANA" });
+      await engagement.onRevise({
+        channel: "C1",
+        messageTs: draftTs,
+        threadTs: "100.1",
+        user: "U_LUIS",
+      });
+      await engagement.onRevise({
+        channel: "C1",
+        messageTs: draftTs,
+        threadTs: "100.1",
+        user: "U_ANA",
+      });
 
       const prompts = [strings.revisePrompt("U_LUIS"), strings.revisePrompt("U_ANA")];
       expect(slack.posted.filter((p) => prompts.includes(p.text))).toHaveLength(1);

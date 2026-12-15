@@ -70,11 +70,11 @@ export function createResearchTools(
   return [
     tool(
       "search_issues",
-      `Searches the issues of ${repo} (open and closed). Use it to find duplicate or related issues before asking the user, and mention them by number.`,
+      `Searches the issues of ${repo} (open and closed). Use it to find duplicate or related issues before asking the user, and mention them by number. ${SCOPE_NOTE}`,
       "query",
-      "Search terms, e.g. key words of the request. GitHub issue search syntax is allowed.",
+      "Search terms, e.g. key words of the request. GitHub issue search syntax is allowed, except repo:, org: and user:.",
       async (query) => {
-        const hits = await reader.searchIssues(repo, query);
+        const hits = await reader.searchIssues(repo, withinRepo(query));
         if (hits.length === 0) return `No issues found in ${repo} for "${query}".`;
         return hits.map((h) => `#${h.number} [${h.state}] ${h.title}\n${h.url}`).join("\n");
       },
@@ -88,16 +88,42 @@ export function createResearchTools(
     ),
     tool(
       "search_code",
-      `Searches the code on the default branch of ${repo} and returns matching file paths. Use it to locate relevant code and conventions, then read_file to read them.`,
+      `Searches the code on the default branch of ${repo} and returns matching file paths. Use it to locate relevant code and conventions, then read_file to read them. ${SCOPE_NOTE}`,
       "query",
-      "Search terms, e.g. an identifier or phrase. At least one term besides qualifiers.",
+      "Search terms, e.g. an identifier or phrase. At least one term besides qualifiers; repo:, org: and user: are not allowed.",
       async (query) => {
-        const hits = await reader.searchCode(repo, query);
+        const hits = await reader.searchCode(repo, withinRepo(query));
         if (hits.length === 0) return `No code found in ${repo} for "${query}".`;
         return hits.map((h) => h.path).join("\n");
       },
     ),
   ];
+}
+
+const SCOPE_NOTE = "Searches stay in this repo: repo:, org: and user: qualifiers are removed.";
+
+/** Qualifiers that would widen a search beyond the target repo (GitHub ORs several `repo:`). */
+const SCOPE_QUALIFIER = /(?:^|\s)-?(?:repo|org|user):(?:"[^"]*"|\S*)/gi;
+
+/** A scope qualifier anywhere, e.g. inside parentheses, where stripping would break the query. */
+const ANY_SCOPE_QUALIFIER = /(?<!\w)-?(?:repo|org|user):/i;
+
+/**
+ * The model's query without scope qualifiers, so the reader's own `repo:<target>` is the only
+ * scope. Throws when a qualifier is left that could not be stripped cleanly, or when nothing
+ * else is left to search for.
+ */
+function withinRepo(query: string): string {
+  const stripped = query.replace(SCOPE_QUALIFIER, " ").replace(/\s+/g, " ").trim();
+  if (ANY_SCOPE_QUALIFIER.test(stripped)) {
+    throw new Error(
+      "query must not use repo:, org: or user: qualifiers; searches stay in this repo",
+    );
+  }
+  if (stripped === "") {
+    throw new Error("query needs search terms besides repo:, org: or user: qualifiers");
+  }
+  return stripped;
 }
 
 function stringField(input: unknown, field: string): string {

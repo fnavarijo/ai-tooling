@@ -1,7 +1,7 @@
 import { App } from "@octokit/app";
 import { Octokit } from "@octokit/rest";
 import type { GithubAppCredentials } from "./github-client.js";
-import { parseRepo, type RepoRef } from "./repo.js";
+import { parseRepo, type RepoRef, repoKey } from "./repo.js";
 
 /**
  * The App's installations, shared by the write client and the read-only reader (each builds its
@@ -19,7 +19,7 @@ export function createInstallations(credentials: GithubAppCredentials) {
 
   function forRepo(fullName: string): Promise<{ client: Octokit; ref: RepoRef }> {
     const ref = parseRepo(fullName);
-    const key = fullName.toLowerCase();
+    const key = repoKey(fullName);
     let octokit = installations.get(key);
     if (!octokit) {
       octokit = app.octokit

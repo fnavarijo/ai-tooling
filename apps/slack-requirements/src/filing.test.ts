@@ -54,7 +54,7 @@ function draftedThread(state: Partial<DraftState> = {}) {
   return ctx;
 }
 
-const click = { channel: "C1", messageTs: DRAFT_TS, user: "U_LUIS" };
+const click = { channel: "C1", messageTs: DRAFT_TS, threadTs: "100.1", user: "U_LUIS" };
 
 describe("Crear", () => {
   it("files the draft in its repo with the requirements label and no assignee", async () => {
@@ -118,7 +118,7 @@ describe("Crear", () => {
     expect(update?.blocks.some((b) => b.type === "actions")).toBe(false);
     expect(JSON.stringify(update?.blocks)).toContain(strings.filedNote("U_LUIS", url, 1));
     expect(slack.posted).toEqual([
-      { channel: "C1", threadTs: "100.1", text: strings.filedReply(url, 1) },
+      { channel: "C1", threadTs: "100.1", text: strings.filedReply(url, 1, false) },
     ]);
   });
 
@@ -170,6 +170,37 @@ describe("Crear", () => {
     expect(slack.posted).toHaveLength(0);
   });
 
+  it("acts only on the newest draft, even if an older one was never marked superseded", async () => {
+    const ctx = draftedThread();
+    ctx.slack.seed("C1", "100.1", {
+      ts: "100.7",
+      botId: BOT_ID,
+      text: "## Contexto / Problema\nVersión nueva.",
+      metadata: {
+        eventType: DRAFT_EVENT_TYPE,
+        payload: {
+          status: "draft",
+          repo: "acme/foody",
+          language: "es",
+          title: "Exportar pedidos a Excel",
+          version: 2,
+        },
+      },
+    });
+
+    await ctx.engagement.onCreate(click);
+    await ctx.engagement.onRevise(click);
+    await ctx.engagement.onCancel(click);
+
+    expect(ctx.github.issues).toHaveLength(0);
+    expect(ctx.slack.posted).toHaveLength(0);
+    expect(ctx.slack.updated).toHaveLength(0);
+
+    await ctx.engagement.onCreate({ ...click, messageTs: "100.7" });
+
+    expect(ctx.github.issues.map((i) => i.title)).toEqual(["Exportar pedidos a Excel"]);
+  });
+
   it("ignores clicks on messages that are not the bot's drafts", async () => {
     const { github, engagement } = draftedThread();
 
@@ -219,13 +250,34 @@ describe("Crear", () => {
     expect(github.issues.map((i) => i.repo)).toEqual(["acme/new"]);
   });
 
+  it.each([
+    ["Crear", "onCreate"],
+    ["Revisar", "onRevise"],
+    ["Cancelar", "onCancel"],
+  ] as const)(
+    "shows the Spanish error in the thread when %s cannot read Slack",
+    async (_, handler) => {
+      const { slack, github, engagement } = draftedThread();
+      slack.failNextRead = new Error("slack_webapi_platform_error: ratelimited");
+
+      await engagement[handler](click);
+
+      expect(github.issues).toHaveLength(0);
+      expect(slack.posted).toEqual([
+        { channel: "C1", threadTs: "100.1", text: strings.genericError },
+      ]);
+    },
+  );
+
   it("apologises and keeps the draft open when GitHub fails, so Crear can be retried", async () => {
     const { slack, github, engagement } = draftedThread();
     github.failNextCreate = new Error("HttpError: Bad credentials");
 
     await engagement.onCreate(click);
 
-    expect(slack.updated).toHaveLength(0);
+    const statuses = slack.updated.map((u) => u.metadata?.event_payload.status);
+    expect(statuses).toEqual(["filing", "draft"]);
+    expect(slack.updated.at(-1)?.blocks.some((b) => b.type === "actions")).toBe(true);
     expect(slack.posted).toEqual([
       { channel: "C1", threadTs: "100.1", text: strings.genericError },
     ]);
@@ -234,5 +286,53 @@ describe("Crear", () => {
 
     expect(github.issues).toHaveLength(1);
     expect(slack.updated.at(-1)?.metadata?.event_payload.status).toBe("filed");
+  });
+
+  it("marks the draft filing, without buttons, before it creates the issue", async () => {
+    const { slack, github, engagement } = draftedThread();
+    let statusWhileFiling: unknown;
+    let buttonsWhileFiling: boolean | undefined;
+    github.beforeCreate = () => {
+      statusWhileFiling = slack.updated.at(-1)?.metadata?.event_payload.status;
+      buttonsWhileFiling = slack.blocksOf(DRAFT_TS)?.some((b) => b.type === "actions");
+    };
+
+    await engagement.onCreate(click);
+
+    expect(statusWhileFiling).toBe("filing");
+    expect(buttonsWhileFiling).toBe(false);
+    expect(slack.updated.map((u) => u.metadata?.event_payload.status)).toEqual(["filing", "filed"]);
+  });
+
+  it("still replies with the link when marking the draft filed fails, and never files it twice", async () => {
+    const { slack, github, engagement } = draftedThread();
+    slack.failUpdate = (msg) => msg.metadata?.event_payload.status === "filed";
+
+    await engagement.onCreate(click);
+    await engagement.onCreate(click);
+
+    const url = "https://github.com/acme/foody/issues/1";
+    expect(github.issues).toHaveLength(1);
+    expect(slack.posted).toEqual([
+      { channel: "C1", threadTs: "100.1", text: strings.filedReply(url, 1, false) },
+    ]);
+  });
+
+  it("treats a draft stuck in filing as closing the thread, so no new draft can be filed there", async () => {
+    const { slack, llm, engagement } = draftedThread();
+    slack.failUpdate = (msg) => msg.metadata?.event_payload.status === "filed";
+    await engagement.onCreate(click);
+    const posts = slack.posted.length;
+
+    slack.seed("C1", "100.1", { ts: "100.9", user: "U_ANA", text: "gracias" });
+    await engagement.onMessage({ channel: "C1", threadTs: "100.1", ts: "100.9", text: "gracias" });
+    expect(slack.posted).toHaveLength(posts);
+
+    const mention = `<@${BOT_USER_ID}> otra cosa`;
+    slack.seed("C1", "100.1", { ts: "101.0", user: "U_ANA", text: mention });
+    await engagement.onMention({ channel: "C1", threadTs: "100.1", ts: "101.0", text: mention });
+
+    expect(llm.requests).toHaveLength(0);
+    expect(slack.posted.slice(posts).map((p) => p.text)).toEqual([strings.threadClosed(false)]);
   });
 });

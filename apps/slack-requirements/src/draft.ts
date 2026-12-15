@@ -1,7 +1,7 @@
 import type { ToolDefinition } from "@ai-tooling/llm";
 import type { types } from "@slack/bolt";
 import { z } from "zod";
-import type { MessageMetadata } from "./slack-port.js";
+import type { MessageMetadata, ThreadMessage } from "./slack-port.js";
 import { strings } from "./strings.js";
 
 /** Slack `event_type` of the draft message's metadata. Letters, digits and `_` only, or Slack drops it. */
@@ -129,8 +129,11 @@ function renderBody(draft: DraftInput, language: IssueLanguage, origin: string):
   return `${sections.join("\n\n")}\n\n---\n${h.origin}: ${origin}`;
 }
 
-/** `superseded`: a newer draft in the thread replaced this one; only the newest open draft can be filed. */
-export type DraftStatus = "draft" | "superseded" | "filed" | "cancelled";
+/**
+ * `superseded`: a newer draft in the thread replaced this one; only the newest open draft can be filed.
+ * `filing`: Crear is creating the issue; the buttons are gone, so no click can file it twice.
+ */
+export type DraftStatus = "draft" | "filing" | "superseded" | "filed" | "cancelled";
 
 /** The flat draft state kept in the draft message's metadata. */
 // A type alias rather than an interface, so it fits Slack's flat metadata payload type.
@@ -144,7 +147,10 @@ export type DraftState = {
 };
 
 export interface DraftMessage {
-  /** The raw issue body in markdown: the source of truth for the body. */
+  /**
+   * The issue body in markdown with `&`, `<` and `>` escaped for Slack: the source of truth for
+   * the body. Read it back with `bodyFromSlack`.
+   */
   text: string;
   blocks: types.KnownBlock[];
   metadata: { event_type: typeof DRAFT_EVENT_TYPE; event_payload: DraftState };
@@ -161,7 +167,7 @@ export function draftMessage(params: {
   note?: string;
 }): DraftMessage {
   const { draft, repo, language, origin, version, note } = params;
-  const text = renderBody(draft, language, origin);
+  const body = renderBody(draft, language, origin);
   const state: DraftState = {
     status: "draft",
     repo: repo ?? "",
@@ -170,14 +176,44 @@ export function draftMessage(params: {
     version,
   };
   return {
-    text,
-    blocks: [
-      ...previewBlocks(state, text),
-      ...(note ? [noteBlock(note)] : []),
-      actionsBlock(version),
-    ],
+    text: escapeSlack(body),
+    blocks: openDraftBlocks(state, body, note),
     metadata: { event_type: DRAFT_EVENT_TYPE, event_payload: state },
   };
+}
+
+/** Escapes text for a Slack message's `text`, where `&`, `<` and `>` are control characters. */
+function escapeSlack(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+/** A link Slack wrote into stored text: `<url>`, or `<url|label>` when it linked a bare domain. */
+const SLACK_LINK = /<([^<>|]*)(?:\|([^<>]*))?>/g;
+
+/**
+ * The exact body from a draft message's `text` as Slack returns it: Slack rewrites bare URLs as
+ * `<url>` or `<url|label>`, and keeps `&`, `<` and `>` escaped. Since the body went out with every
+ * `<` escaped, each `<…>` left is one of Slack's links and stands for the text it was made from.
+ */
+export function bodyFromSlack(text: string): string {
+  return text
+    .replace(SLACK_LINK, (_, url: string, label: string | undefined) => label ?? url)
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
+/** The preview of an open draft, with an optional note and the Crear, Revisar and Cancelar buttons. */
+export function openDraftBlocks(
+  state: DraftState,
+  text: string,
+  note?: string,
+): types.KnownBlock[] {
+  return [
+    ...previewBlocks(state, text),
+    ...(note ? [noteBlock(note)] : []),
+    actionsBlock(state.version),
+  ];
 }
 
 /** The preview without buttons, with a closing note, for a draft that is no longer open. */
@@ -193,7 +229,18 @@ function noteBlock(note: string): types.KnownBlock {
   return { type: "context", elements: [{ type: "mrkdwn", text: note }] };
 }
 
-function previewBlocks(state: DraftState, text: string): types.KnownBlock[] {
+/** Slack's limit on the text of a markdown block. */
+const MARKDOWN_BLOCK_LIMIT = 12_000;
+
+/** The body for the preview block, cut with a note when it is over Slack's limit. */
+function previewText(body: string): string {
+  if (body.length <= MARKDOWN_BLOCK_LIMIT) return body;
+  const note = `\n\n_${strings.previewTruncated}_`;
+  return `${body.slice(0, MARKDOWN_BLOCK_LIMIT - note.length)}${note}`;
+}
+
+/** Title, repo and the raw body (markdown blocks take plain markdown, unescaped). */
+function previewBlocks(state: DraftState, body: string): types.KnownBlock[] {
   const repo = state.repo ? `\`${state.repo}\`` : `_${strings.repoUnknown}_`;
   return [
     {
@@ -203,7 +250,7 @@ function previewBlocks(state: DraftState, text: string): types.KnownBlock[] {
         text: `*${strings.draftHeading}:* ${state.title}\n*${strings.repoLabel}:* ${repo}`,
       },
     },
-    { type: "markdown", text },
+    { type: "markdown", text: previewText(body) },
   ];
 }
 
@@ -236,7 +283,7 @@ export function draftForModel(state: DraftState, body: string): string {
 }
 
 const draftStateSchema = z.object({
-  status: z.enum(["draft", "superseded", "filed", "cancelled"]),
+  status: z.enum(["draft", "filing", "superseded", "filed", "cancelled"]),
   repo: z.string(),
   language: z.enum(["es", "en"]),
   title: z.string(),
@@ -248,4 +295,9 @@ export function readDraftState(metadata: MessageMetadata | undefined): DraftStat
   if (metadata?.eventType !== DRAFT_EVENT_TYPE) return undefined;
   const parsed = draftStateSchema.safeParse(metadata.payload);
   return parsed.success ? parsed.data : undefined;
+}
+
+/** The draft state of `message` if it is one of our bot's drafts; undefined otherwise. */
+export function ourDraft(message: ThreadMessage, botId: string): DraftState | undefined {
+  return message.botId === botId ? readDraftState(message.metadata) : undefined;
 }

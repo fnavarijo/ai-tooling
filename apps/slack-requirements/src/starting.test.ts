@@ -204,12 +204,17 @@ describe("target repo in a DM", () => {
     expect(posted?.metadata?.event_payload).toMatchObject({ status: "draft", repo: "acme/shop" });
     expect(JSON.stringify(posted?.blocks)).toContain("acme/shop");
 
-    await engagement.onCreate({ channel: "D9", messageTs: "9000.000002", user: "U_ANA" });
+    await engagement.onCreate({
+      channel: "D9",
+      messageTs: "9000.000002",
+      threadTs: "100.1",
+      user: "U_ANA",
+    });
 
     expect(github.issues).toMatchObject([{ repo: "acme/shop", title: draft.title }]);
     expect(github.issues[0]?.body).toContain("https://example.slack.com/archives/D9/p1001");
     expect(slack.posted.at(-1)?.text).toBe(
-      strings.filedReply("https://github.com/acme/shop/issues/1", 1),
+      strings.filedReply("https://github.com/acme/shop/issues/1", 1, true),
     );
   });
 });
