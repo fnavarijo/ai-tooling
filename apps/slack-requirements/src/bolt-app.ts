@@ -9,7 +9,8 @@ import { App, type BlockAction, LogLevel } from "@slack/bolt";
 import type { Logger } from "pino";
 import { config } from "./config.js";
 import { DRAFT_ACTIONS, proposeDraftTool } from "./draft.js";
-import { createEngagement, type DraftClick } from "./engagement.js";
+import { toDraftClick } from "./draft-click.js";
+import { createEngagement } from "./engagement.js";
 import type { Env } from "./env.js";
 import { createSlackWebAdapter } from "./slack-web-adapter.js";
 import { strings } from "./strings.js";
@@ -117,17 +118,4 @@ export async function createBoltApp(env: Env, logger: Logger): Promise<App> {
   });
 
   return app;
-}
-
-/** A button click as the engagement logic sees it. Our drafts always sit in a thread. */
-function toDraftClick(click: BlockAction): DraftClick {
-  const messageTs: string = click.container.message_ts;
-  const threadTs: unknown = click.message?.thread_ts ?? click.container.thread_ts;
-  return {
-    channel: click.container.channel_id,
-    messageTs,
-    // A top-level message is its own thread: reading it finds no draft, so the click is ignored.
-    threadTs: typeof threadTs === "string" ? threadTs : messageTs,
-    user: click.user.id,
-  };
 }
