@@ -148,6 +148,27 @@ describe("createResearchTools", () => {
     await expect(tool("search_issues").run({ query: "x" })).rejects.toThrow(pattern);
   });
 
+  it("strips repo:, org: and user: qualifiers so a search never leaves the target repo", async () => {
+    const { reader, tool } = setup();
+
+    await tool("search_issues").run({ query: "export REPO:acme/secret is:open Org:acme" });
+    await tool("search_code").run({ query: 'user:mallory -repo:"acme/foody" exportOrders' });
+
+    expect(reader.calls.map((c) => c.arg)).toEqual(["export is:open", "exportOrders"]);
+    for (const name of ["search_issues", "search_code"]) {
+      expect(tool(name).definition.description).toMatch(/repo:, org: and user:/);
+    }
+  });
+
+  it("rejects a search made only of scope qualifiers, before calling GitHub", async () => {
+    const { reader, tool } = setup();
+
+    await expect(tool("search_code").run({ query: "repo:acme/secret org:acme" })).rejects.toThrow(
+      /search terms/,
+    );
+    expect(reader.calls).toEqual([]);
+  });
+
   it("rejects input without the required field before calling GitHub", async () => {
     const { reader, tool } = setup();
 
